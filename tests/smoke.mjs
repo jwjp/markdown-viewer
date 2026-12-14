@@ -238,7 +238,9 @@ Body text.
             };
           }
           if (command === 'prepare_update') return null;
-          if (command === 'backlinks') return [];
+          if (command === 'backlinks') {
+            return [{ path: 'C:\\notes\\plan.md', relative: 'plan.md', line: 2, snippet: 'See [[readme]]' }];
+          }
           throw new Error(`Unexpected command: ${command}`);
         }
       }
@@ -269,6 +271,15 @@ Body text.
   await tagPage.locator('#documentFooter .tag-chip', { hasText: /^home$/ }).click();
   assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md']);
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), 'Filter by tag');
+  await tagPage.locator('#backlinkList .file-title').waitFor();
+  assert.equal(await tagPage.locator('#backlinkList .file-title').textContent(), 'Plan');
+  assert.equal(await tagPage.locator('#backlinkList .file-path').textContent(), 'plan.md');
+  assert.equal(await tagPage.locator('#backlinkList .file-link').getAttribute('title'), 'See [[readme]]');
+  await tagPage.locator('#outlineButton').click();
+  assert.equal(await tagPage.locator('#sidebar').isHidden(), true);
+  await tagPage.keyboard.press('Control+p');
+  assert.equal(await tagPage.locator('#sidebar').isHidden(), false);
+  assert.equal(await tagPage.evaluate(() => document.activeElement && document.activeElement.id), 'fileFilter');
   await tagPage.locator('#languageSelect').selectOption('ko');
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), '태그로 거르기');
   assert.deepEqual(tagErrors, []);
