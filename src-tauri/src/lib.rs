@@ -15,6 +15,7 @@ const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LIBRARY_FILES: usize = 500;
 const MAX_LIBRARY_DEPTH: u32 = 8;
 const MAX_SEARCH_HITS: usize = 40;
+const MAX_BACKLINKS: usize = 40;
 const MAX_HITS_PER_FILE: usize = 3;
 const MAX_SEARCH_CHARS: usize = 80_000;
 const MAX_SEARCH_PREFIX: u64 = 512 * 1024;
@@ -413,6 +414,217 @@ fn search_in_library(directory: &Path, query: &str) -> Result<Vec<SearchHit>, St
     Ok(hits)
 }
 
+fn strip_md_ext(value: &str) -> &str {
+    if value.len() >= 9 && value[value.len() - 9..].eq_ignore_ascii_case(".markdown") {
+        return &value[..value.len() - 9];
+    }
+    if value.len() >= 3 && value[value.len() - 3..].eq_ignore_ascii_case(".md") {
+        return &value[..value.len() - 3];
+    }
+    value
+}
+
+fn normalize_wiki_target(value: &str) -> String {
+    let mut text = value.trim().replace('\\', "/");
+    while let Some(stripped) = text.strip_prefix("./") {
+        text = stripped.to_string();
+    }
+    text
+}
+
+fn resolve_wiki_target(files: &[LibraryFile], from_relative: &str, target: &str) -> Option<usize> {
+    let wanted = normalize_wiki_target(target);
+    if wanted.is_empty() {
+        return None;
+    }
+    let wanted_key = strip_md_ext(&wanted).to_lowercase();
+    if wanted.contains('/') {
+        return files.iter().position(|file| {
+            let relative = file.relative.replace('\\', "/");
+            relative == wanted || strip_md_ext(&relative).to_lowercase() == wanted_key
+        });
+    }
+    let base = wanted_key;
+    let matches: Vec<usize> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(index, file)| {
+            (strip_md_ext(&file.name).to_lowercase() == base).then_some(index)
+        })
+        .collect();
+    if matches.is_empty() {
+        return None;
+    }
+    if matches.len() == 1 {
+        return Some(matches[0]);
+    }
+    let from_dir = from_relative
+        .rsplit_once('/')
+        .map(|(dir, _)| dir)
+        .unwrap_or("");
+    let same: Vec<usize> = matches
+        .iter()
+        .copied()
+        .filter(|index| {
+            let relative = files[*index].relative.replace('\\', "/");
+            let dir = relative.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+            dir == from_dir
+        })
+        .collect();
+    let pool = if same.is_empty() { &matches } else { &same };
+    pool.iter().copied().min_by(|left, right| {
+        let left_name = &files[*left].relative;
+        let right_name = &files[*right].relative;
+        left_name
+            .len()
+            .cmp(&right_name.len())
+            .then(left_name.cmp(right_name))
+    })
+}
+
+fn mask_inline_code(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut masked = vec![0u8; bytes.len()];
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'`' {
+            let mut ticks = 1;
+            while index + ticks < bytes.len() && bytes[index + ticks] == b'`' {
+                ticks += 1;
+            }
+            let mut cursor = index + ticks;
+            let mut closed = None;
+            while cursor < bytes.len() {
+                if bytes[cursor] == b'`' {
+                    let mut close = 1;
+                    while cursor + close < bytes.len() && bytes[cursor + close] == b'`' {
+                        close += 1;
+                    }
+                    if close == ticks {
+                        closed = Some(cursor + close);
+                        break;
+                    }
+                    cursor += close;
+                    continue;
+                }
+                cursor += 1;
+            }
+            if let Some(end) = closed {
+                masked[index..end].fill(b' ');
+                index = end;
+                continue;
+            }
+        }
+        masked[index] = bytes[index];
+        index += 1;
+    }
+    String::from_utf8(masked).unwrap_or_else(|_| line.to_string())
+}
+
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 {
+        return None;
+    }
+    let marker = rest.chars().next()?;
+    if marker != '`' && marker != '~' {
+        return None;
+    }
+    let length = rest.chars().take_while(|ch| *ch == marker).count();
+    (length >= 3).then_some((marker, length))
+}
+
+fn wiki_links_outside_code(text: &str) -> Vec<(usize, String, String)> {
+    let mut links = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    for (number, line) in text.lines().enumerate() {
+        if let Some((marker, length)) = fence_marker(line) {
+            let rest = line.trim_start_matches(' ');
+            let tail = rest.chars().skip(length).collect::<String>();
+            match fence {
+                None => fence = Some((marker, length)),
+                Some((open, open_length))
+                    if open == marker && length >= open_length && tail.trim().is_empty() =>
+                {
+                    fence = None;
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
+        let masked = mask_inline_code(line);
+        let bytes = masked.as_bytes();
+        let mut index = 0;
+        while index + 1 < bytes.len() {
+            if bytes[index] == b'[' && bytes[index + 1] == b'[' {
+                if let Some(end) = masked[index + 2..].find("]]") {
+                    let raw = &masked[index + 2..index + 2 + end];
+                    let head = raw.split('|').next().unwrap_or(raw).trim();
+                    let file_part = head.split('#').next().unwrap_or(head).trim();
+                    if !file_part.is_empty() {
+                        let trimmed = line.trim();
+                        let snippet = if trimmed.chars().count() <= 160 {
+                            trimmed.to_string()
+                        } else {
+                            let mut owned = trimmed.chars().take(157).collect::<String>();
+                            owned.push('…');
+                            owned
+                        };
+                        links.push((number + 1, file_part.to_string(), snippet));
+                    }
+                    index += 2 + end + 2;
+                    continue;
+                }
+            }
+            index += 1;
+        }
+    }
+    links
+}
+
+fn backlinks_for(directory: &Path, document: &Path) -> Result<Vec<BacklinkHit>, String> {
+    let document = document.canonicalize().map_err(|error| error.to_string())?;
+    let listing = list_library(directory)?;
+    let Some(current) = listing
+        .files
+        .iter()
+        .position(|file| Path::new(&file.path) == document)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut hits = Vec::new();
+    for (index, file) in listing.files.iter().enumerate() {
+        if hits.len() >= MAX_BACKLINKS {
+            break;
+        }
+        if index == current {
+            continue;
+        }
+        let Some(text) = read_search_text(Path::new(&file.path)) else {
+            continue;
+        };
+        for (line, target, snippet) in wiki_links_outside_code(&text) {
+            let Some(resolved) = resolve_wiki_target(&listing.files, &file.relative, &target)
+            else {
+                continue;
+            };
+            if resolved == current {
+                hits.push(BacklinkHit {
+                    path: file.path.clone(),
+                    relative: file.relative.clone(),
+                    line,
+                    snippet,
+                });
+                break;
+            }
+        }
+    }
+    Ok(hits)
+}
+
 fn preferred_document(listing: &LibraryListing) -> Option<Document> {
     let mut indexes: Vec<usize> = (0..listing.files.len()).collect();
     indexes.sort_by_key(|index| {
@@ -451,6 +663,14 @@ struct LibraryListing {
 
 #[derive(serde::Serialize)]
 struct SearchHit {
+    path: String,
+    relative: String,
+    line: usize,
+    snippet: String,
+}
+
+#[derive(serde::Serialize)]
+struct BacklinkHit {
     path: String,
     relative: String,
     line: usize,
@@ -505,6 +725,11 @@ fn list_markdown_files(directory: String) -> Result<LibraryListing, String> {
 #[tauri::command]
 fn search_library(directory: String, query: String) -> Result<Vec<SearchHit>, String> {
     search_in_library(Path::new(&directory), &query)
+}
+
+#[tauri::command]
+fn backlinks(directory: String, document_path: String) -> Result<Vec<BacklinkHit>, String> {
+    backlinks_for(Path::new(&directory), Path::new(&document_path))
 }
 
 #[tauri::command]
@@ -579,6 +804,7 @@ pub fn run() {
             read_linked_document,
             list_markdown_files,
             search_library,
+            backlinks,
             open_any,
             read_relative_image,
             prepare_update,
@@ -702,6 +928,49 @@ mod tests {
         assert!(hits[0].snippet.to_lowercase().contains("token"));
         assert!(search_in_library(&dir, "t").unwrap().is_empty());
         assert!(search_in_library(&dir, "   ").unwrap().is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn backlinks_follow_wiki_targets_and_skip_code() {
+        let dir = scratch_dir();
+        fs::create_dir_all(dir.join("nested")).unwrap();
+        fs::create_dir_all(dir.join("node_modules")).unwrap();
+        let target = dir.join("nested").join("Alpha.md");
+        fs::write(&target, "[[Alpha]]\n# Alpha\n").unwrap();
+        fs::write(dir.join("Alpha.md"), "# Other alpha\n").unwrap();
+        fs::write(
+            dir.join("nested").join("linker.md"),
+            "See [[Alpha#Heading|the note]]\n",
+        )
+        .unwrap();
+        fs::write(dir.join("pointer.md"), "[[nested/Alpha]]\n").unwrap();
+        fs::write(dir.join("elsewhere.md"), "[[Alpha]]\n").unwrap();
+        fs::write(
+            dir.join("code.md"),
+            "```\n[[Alpha]]\n```\n`[[Alpha]]`\nNo link here.\n",
+        )
+        .unwrap();
+        fs::write(dir.join("node_modules").join("skip.md"), "[[Alpha]]").unwrap();
+
+        let from_nested = backlinks_for(&dir, &target).unwrap();
+        let nested_names: Vec<_> = from_nested
+            .iter()
+            .map(|hit| hit.relative.as_str())
+            .collect();
+        assert_eq!(nested_names, vec!["nested/linker.md", "pointer.md"]);
+        assert_eq!(from_nested[0].line, 1);
+        assert!(from_nested[0].snippet.contains("[[Alpha"));
+        assert!(from_nested
+            .iter()
+            .all(|hit| hit.relative != "nested/Alpha.md"));
+
+        let from_root = backlinks_for(&dir, &dir.join("Alpha.md")).unwrap();
+        assert_eq!(from_root.len(), 1);
+        assert_eq!(from_root[0].relative, "elsewhere.md");
+        assert!(backlinks_for(&dir, &dir.join("code.md"))
+            .unwrap()
+            .is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 }

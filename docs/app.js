@@ -40,6 +40,7 @@
       libraryTruncated: 'Showing the first 500 Markdown files.',
       filterFiles: 'Filter files', searching: 'Searching…', noFileHits: 'No matches in this folder',
       missingNote: 'That note is not in this folder.', footnoteBack: 'Back to reference',
+      backlinks: 'Linked from',
       previousMatch: 'Previous match', nextMatch: 'Next match',
       alertNote: 'Note', alertTip: 'Tip', alertImportant: 'Important', alertWarning: 'Warning', alertCaution: 'Caution'
     },
@@ -64,6 +65,7 @@
       libraryTruncated: '앞부분 500개의 마크다운 파일만 표시합니다.',
       filterFiles: '파일 필터', searching: '검색 중…', noFileHits: '폴더에서 찾지 못했습니다',
       missingNote: '이 폴더에서 노트를 찾지 못했습니다.', footnoteBack: '본문으로 돌아가기',
+      backlinks: '연결된 노트',
       previousMatch: '이전 검색 결과', nextMatch: '다음 검색 결과',
       alertNote: '참고', alertTip: '팁', alertImportant: '중요', alertWarning: '주의', alertCaution: '경고'
     }
@@ -103,6 +105,7 @@
   let suspendScrollSave = false;
   let scrollSaveTimer = 0;
   let fileSearchToken = 0;
+  let backlinkToken = 0;
   let fileComposing = false;
   let folderHits = null;
 
@@ -632,6 +635,7 @@
     $('searchInput').value = '';
     setMode(mode);
     loadImages(version);
+    refreshBacklinks();
   }
 
   function sameDocument(left, right) {
@@ -841,7 +845,9 @@
     libraryTruncated = Boolean(listing?.truncated);
     libraryFiles = listing?.files || [];
     webRoot = listing?.webRoot || null;
+    if (desktop && libraryRoot && !listing?.webRoot) localStorage.setItem('markdown-viewer-folder', libraryRoot);
     renderLibrary();
+    refreshBacklinks();
   }
 
   function clearLibrary() {
@@ -883,22 +889,188 @@
     return value.replace(/\.(md|markdown)$/i, '');
   }
 
-  function findLibraryFile(target) {
-    const wanted = target.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  function findLibraryFile(target, fromRelative) {
+    let wanted = target.trim().replace(/\\/g, '/');
+    while (wanted.startsWith('./')) wanted = wanted.slice(2);
     if (!wanted) return null;
-    const exact = libraryFiles.find((file) => file.relative.replace(/\\/g, '/') === wanted);
-    if (exact) return exact;
     const wantedKey = withoutMarkdownExtension(wanted).toLocaleLowerCase();
-    const pathMatch = libraryFiles.find((file) => withoutMarkdownExtension(file.relative.replace(/\\/g, '/')).toLocaleLowerCase() === wantedKey);
-    if (pathMatch) return pathMatch;
-    const base = wantedKey.split('/').pop();
+    if (wanted.includes('/')) {
+      return libraryFiles.find((file) => file.relative.replace(/\\/g, '/') === wanted)
+        || libraryFiles.find((file) => withoutMarkdownExtension(file.relative.replace(/\\/g, '/')).toLocaleLowerCase() === wantedKey)
+        || null;
+    }
+    const base = wantedKey;
     const matches = libraryFiles.filter((file) => withoutMarkdownExtension(file.name || file.relative.split('/').pop()).toLocaleLowerCase() === base);
     if (!matches.length) return null;
     if (matches.length === 1) return matches[0];
-    const directory = currentLibraryRelative().split('/').slice(0, -1).join('/');
+    const origin = fromRelative === undefined ? currentLibraryRelative() : String(fromRelative || '');
+    const directory = origin.split('/').slice(0, -1).join('/');
     const sameDirectory = matches.filter((file) => file.relative.split('/').slice(0, -1).join('/') === directory);
     const pool = sameDirectory.length ? sameDirectory : matches;
     return pool.slice().sort((left, right) => left.relative.length - right.relative.length || left.relative.localeCompare(right.relative))[0];
+  }
+
+  function maskInlineCode(line) {
+    let masked = '';
+    let index = 0;
+    while (index < line.length) {
+      if (line[index] === '`') {
+        let ticks = 1;
+        while (line[index + ticks] === '`') ticks += 1;
+        let cursor = index + ticks;
+        let end = -1;
+        while (cursor < line.length) {
+          if (line[cursor] === '`') {
+            let close = 1;
+            while (line[cursor + close] === '`') close += 1;
+            if (close === ticks) {
+              end = cursor + close;
+              break;
+            }
+            cursor += close;
+            continue;
+          }
+          cursor += 1;
+        }
+        if (end !== -1) {
+          masked += ' '.repeat(end - index);
+          index = end;
+          continue;
+        }
+      }
+      masked += line[index];
+      index += 1;
+    }
+    return masked;
+  }
+
+  function wikiFileTargets(text) {
+    const lines = text.split(/\r?\n/);
+    let fence = null;
+    const found = [];
+    for (let number = 0; number < lines.length; number += 1) {
+      const line = lines[number];
+      const fenceMatch = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fenceMatch) {
+        const marker = fenceMatch[2][0];
+        if (!fence) fence = { marker, length: fenceMatch[2].length };
+        else if (fence.marker === marker && fenceMatch[2].length >= fence.length && fenceMatch[3].trim() === '') fence = null;
+        continue;
+      }
+      if (fence) continue;
+      const pattern = /\[\[([^\]\n]+?)\]\]/g;
+      let match;
+      const masked = maskInlineCode(line);
+      while ((match = pattern.exec(masked))) {
+        const raw = match[1];
+        const pipe = raw.indexOf('|');
+        const head = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
+        const filePart = head.split('#')[0].trim();
+        if (!filePart) continue;
+        const snippet = line.trim();
+        found.push({
+          line: number + 1,
+          target: filePart,
+          snippet: snippet.length > 160 ? `${snippet.slice(0, 157)}…` : snippet
+        });
+      }
+    }
+    return found;
+  }
+
+  async function backlinksInWebLibrary(currentRelative) {
+    const hits = [];
+    for (const file of libraryFiles) {
+      if (hits.length >= 40) break;
+      if (!file.handle || file.relative.replace(/\\/g, '/') === currentRelative) continue;
+      const blob = await file.handle.getFile();
+      if (blob.size > 10 * 1024 * 1024) continue;
+      const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 512 * 1024)).arrayBuffer());
+      const text = decodeSearchBytes(bytes);
+      if (!text) continue;
+      for (const match of wikiFileTargets(text)) {
+        const resolved = findLibraryFile(match.target, file.relative);
+        if (!resolved || resolved.relative.replace(/\\/g, '/') !== currentRelative) continue;
+        hits.push({ path: file.path || '', relative: file.relative, line: match.line, snippet: match.snippet, file });
+        break;
+      }
+    }
+    return hits;
+  }
+
+  function renderBacklinks(hits) {
+    const list = $('backlinkList');
+    list.replaceChildren();
+    if (!hits.length) {
+      $('backlinksPanel').hidden = true;
+      return;
+    }
+    for (const hit of hits) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'file-link';
+      button.textContent = hit.relative;
+      button.title = hit.snippet || hit.relative;
+      if (hit.path) button.dataset.path = hit.path;
+      if (hit.relative) button.dataset.relative = hit.relative;
+      button.addEventListener('click', () => {
+        if (matchMedia('(max-width: 800px)').matches) {
+          sidebarOpen = false;
+          updateSidebar();
+        }
+        const file = hit.file || libraryFiles.find((item) => (hit.path && item.path === hit.path) || item.relative === hit.relative);
+        if (file) openLibraryFile(file);
+      });
+      list.append(button);
+    }
+    $('backlinksPanel').hidden = false;
+  }
+
+  async function refreshBacklinks() {
+    const token = ++backlinkToken;
+    const current = currentLibraryRelative();
+    $('backlinkList').replaceChildren();
+    $('backlinksPanel').hidden = true;
+    if (!current || libraryFiles.length < 2) return;
+    let hits = [];
+    try {
+      if (desktop && libraryRoot && documentData?.path && isInsideRoot(documentData.path, libraryRoot)) {
+        hits = await invoke('backlinks', { directory: libraryRoot, documentPath: documentData.path });
+      } else if (libraryFiles.some((file) => file.handle)) {
+        hits = await backlinksInWebLibrary(current);
+      }
+    } catch (error) {
+      console.error('Could not list backlinks:', error);
+      hits = [];
+    }
+    if (token !== backlinkToken) return;
+    renderBacklinks(hits || []);
+  }
+
+  async function restoreFolder() {
+    const saved = localStorage.getItem('markdown-viewer-folder');
+    if (!desktop || !saved) return;
+    let listing;
+    try {
+      listing = await invoke('list_markdown_files', { directory: saved });
+    } catch {
+      localStorage.removeItem('markdown-viewer-folder');
+      return;
+    }
+    if (!listing?.files?.length) {
+      localStorage.removeItem('markdown-viewer-folder');
+      return;
+    }
+    applyLibrary(listing);
+    const recent = readRecent().find((item) => item.path && isInsideRoot(item.path, listing.root));
+    if (recent) {
+      await openPath(recent.path, { adopt: false });
+      if (documentData?.path && isInsideRoot(documentData.path, listing.root)) return;
+    }
+    const preferred = listing.files.find((file) => file.relative.toLowerCase() === 'readme.md')
+      || listing.files.find((file) => file.name.toLowerCase() === 'readme.md')
+      || listing.files[0];
+    if (preferred?.path && preferred.path !== recent?.path) await openPath(preferred.path, { adopt: false });
   }
 
   function markWikiLinks() {
@@ -1616,7 +1788,7 @@
   if (desktop) {
     $('updateCheckButton').hidden = false;
     invoke('startup_open')
-      .then((opened) => { if (opened) return applyOpened(opened); })
+      .then((opened) => (opened ? applyOpened(opened) : restoreFolder()))
       .catch((error) => showToast(localError(error)));
     prepareUpdate();
   }

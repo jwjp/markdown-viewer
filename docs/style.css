@@ -438,10 +438,20 @@ a {
   background: var(--surface-soft);
 }
 .files,
+.backlinks,
 .outline {
   min-height: 0;
   overflow: auto;
   padding: 18px 12px;
+}
+.backlinks {
+  flex: 0 1 auto;
+  max-height: 30%;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.backlinks .outline-heading {
+  padding-bottom: 8px;
 }
 .files {
   flex: 0 1 auto;

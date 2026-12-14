@@ -39,6 +39,7 @@ try {
     localStorage.removeItem('markdown-viewer-measure');
     localStorage.removeItem('markdown-viewer-recent');
     localStorage.removeItem('markdown-viewer-scrolls');
+    localStorage.removeItem('markdown-viewer-folder');
   });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -128,6 +129,7 @@ See the note[^1] and [[Other note]].
   assert.equal(await page.locator('#preview .footnotes .footnote-back').getAttribute('aria-label'), '본문으로 돌아가기');
   assert.equal(await page.locator('#preview a.wiki-link').getAttribute('data-wiki'), 'Other note');
   assert.equal(await page.locator('#preview a.wiki-missing').count(), 0);
+  assert.equal(await page.locator('#backlinksPanel').isHidden(), true);
   assert.match(await page.locator('#preview .code-block').innerText(), /inside code/);
   const outsideNotes = await page.locator('#preview').evaluate((element) => {
     const clone = element.cloneNode(true);
@@ -150,6 +152,7 @@ See the note[^1] and [[Other note]].
 
   const updatePage = await browser.newPage();
   await updatePage.addInitScript(() => {
+    localStorage.removeItem('markdown-viewer-folder');
     window.updateCalls = [];
     window.__TAURI__ = {
       core: {
