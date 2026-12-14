@@ -1091,6 +1091,7 @@
         name.textContent = folderPath.split('/').pop();
         folder.append(name);
         folder.addEventListener('click', () => {
+          if ($('fileFilter').value.trim() || activeTag) return;
           if (collapsedFolders.has(folderPath)) collapsedFolders.delete(folderPath);
           else collapsedFolders.add(folderPath);
           applyFileFilter();
@@ -1949,10 +1950,35 @@
     applyFileFilter();
     clearFileHits();
   });
+  function visibleLibraryRows() {
+    return [...$('fileList').querySelectorAll('.file-link, .folder-link')].filter((item) => !item.hidden);
+  }
   $('fileFilter').addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' && !event.isComposing && !fileComposing) {
+      const first = visibleLibraryRows()[0];
+      if (!first) return;
+      event.preventDefault();
+      first.focus();
+      return;
+    }
     if (event.key !== 'Enter' || event.isComposing || fileComposing) return;
     event.preventDefault();
     searchFolder();
+  });
+  $('fileList').addEventListener('keydown', (event) => {
+    if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || event.altKey || event.ctrlKey || event.metaKey) return;
+    const current = event.target.closest('.file-link, .folder-link');
+    if (!current) return;
+    const items = visibleLibraryRows();
+    const index = items.indexOf(current);
+    if (index === -1) return;
+    event.preventDefault();
+    if (event.key === 'ArrowUp' && index === 0) {
+      $('fileFilter').focus();
+      return;
+    }
+    const next = items[index + (event.key === 'ArrowDown' ? 1 : -1)];
+    if (next) next.focus();
   });
   $('documentScroller').addEventListener('scroll', () => {
     scheduleScrollSave();

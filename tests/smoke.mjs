@@ -392,6 +392,14 @@ Body text.
   await tagPage.keyboard.press('Control+p');
   assert.equal(await tagPage.locator('#sidebar').isHidden(), false);
   assert.equal(await tagPage.evaluate(() => document.activeElement && document.activeElement.id), 'fileFilter');
+  await tagPage.keyboard.press('ArrowDown');
+  assert.equal(await tagPage.evaluate(() => document.activeElement && document.activeElement.dataset.name), 'readme.md');
+  await tagPage.keyboard.press('ArrowUp');
+  assert.equal(await tagPage.evaluate(() => document.activeElement && document.activeElement.id), 'fileFilter');
+  await tagPage.locator('#fileFilter').fill('plan');
+  await tagPage.keyboard.press('ArrowDown');
+  assert.equal(await tagPage.evaluate(() => document.activeElement && document.activeElement.dataset.name), 'plan.md');
+  await tagPage.locator('#fileFilter').fill('');
   await tagPage.locator('#languageSelect').selectOption('ko');
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), '태그로 거르기');
   assert.deepEqual(tagErrors, []);
