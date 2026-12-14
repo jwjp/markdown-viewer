@@ -38,6 +38,7 @@ try {
     localStorage.removeItem('markdown-viewer-font-size');
     localStorage.removeItem('markdown-viewer-measure');
     localStorage.removeItem('markdown-viewer-recent');
+    localStorage.removeItem('markdown-viewer-scrolls');
   });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -100,6 +101,45 @@ try {
     buffer: Buffer.concat([Buffer.from('# '), Buffer.from('bec8b3e7', 'hex'), Buffer.from('\n')])
   });
   await page.locator('#preview h1', { hasText: '안녕' }).waitFor();
+  const notes = `---
+title: Front title
+---
+
+See the note[^1] and [[Other note]].
+
+\`\`\`
+[^1]: inside code
+\`\`\`
+
+[^1]: The footnote text.
+`;
+  await page.locator('#fileInput').setInputFiles({
+    name: 'notes.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(notes)
+  });
+  await page.locator('#preview h1', { hasText: 'Front title' }).waitFor();
+  assert.equal(await page.locator('#preview h1').getAttribute('id'), 'front-title');
+  assert.equal(await page.title(), 'Front title — Markdown Viewer');
+  assert.equal(await page.locator('#outlineList a').first().textContent(), 'Front title');
+  assert.equal((await page.locator('#preview .footnote-ref').textContent()).trim(), '1');
+  assert.equal(await page.locator('#preview .footnotes li').count(), 1);
+  assert.match(await page.locator('#preview .footnotes').innerText(), /The footnote text/);
+  assert.equal(await page.locator('#preview .footnotes .footnote-back').getAttribute('aria-label'), '본문으로 돌아가기');
+  assert.equal(await page.locator('#preview a.wiki-link').getAttribute('data-wiki'), 'Other note');
+  assert.equal(await page.locator('#preview a.wiki-missing').count(), 0);
+  assert.match(await page.locator('#preview .code-block').innerText(), /inside code/);
+  const outsideNotes = await page.locator('#preview').evaluate((element) => {
+    const clone = element.cloneNode(true);
+    clone.querySelector('.footnotes')?.remove();
+    clone.querySelector('.code-block')?.remove();
+    return clone.textContent;
+  });
+  assert.equal(outsideNotes.includes('The footnote text'), false);
+  assert.equal(outsideNotes.includes('title: Front title'), false);
+  await page.locator('#sourceButton').click();
+  assert.match(await page.locator('#sourceText').textContent(), /title: Front title/);
+  assert.match(await page.locator('#sourceText').textContent(), /\[\^1\]: The footnote text/);
   assert.deepEqual(errors, []);
 
   const systemPage = await browser.newPage({ viewport: { width: 1280, height: 850 }, colorScheme: 'dark' });

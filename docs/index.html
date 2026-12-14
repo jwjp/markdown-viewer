@@ -91,7 +91,9 @@
           <aside class="sidebar" id="sidebar" hidden>
             <section class="files" id="filesPanel" hidden>
               <div class="outline-heading" data-i18n="files">Files</div>
+              <input id="fileFilter" class="file-filter" type="search" data-i18n-placeholder="filterFiles" placeholder="Filter files" aria-label="Filter files" />
               <p class="library-note" id="libraryNote" data-i18n="libraryTruncated" hidden>Showing the first 500 Markdown files.</p>
+              <div id="fileHits" class="file-hits" hidden></div>
               <nav id="fileList"></nav>
             </section>
             <section class="outline" id="outlinePanel" aria-label="Document outline">

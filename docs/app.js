@@ -38,6 +38,8 @@
       copyCode: 'Copy', copied: 'Copied', copyFailed: 'Could not copy the code.',
       recent: 'Recent files', returnToDocument: 'Return to document', emptyFolder: 'That folder has no Markdown files.',
       libraryTruncated: 'Showing the first 500 Markdown files.',
+      filterFiles: 'Filter files', searching: 'Searching…', noFileHits: 'No matches in this folder',
+      missingNote: 'That note is not in this folder.', footnoteBack: 'Back to reference',
       previousMatch: 'Previous match', nextMatch: 'Next match',
       alertNote: 'Note', alertTip: 'Tip', alertImportant: 'Important', alertWarning: 'Warning', alertCaution: 'Caution'
     },
@@ -60,6 +62,8 @@
       copyCode: '복사', copied: '복사함', copyFailed: '코드를 복사하지 못했습니다.',
       recent: '최근 파일', returnToDocument: '문서로 돌아가기', emptyFolder: '이 폴더에는 마크다운 파일이 없습니다.',
       libraryTruncated: '앞부분 500개의 마크다운 파일만 표시합니다.',
+      filterFiles: '파일 필터', searching: '검색 중…', noFileHits: '폴더에서 찾지 못했습니다',
+      missingNote: '이 폴더에서 노트를 찾지 못했습니다.', footnoteBack: '본문으로 돌아가기',
       previousMatch: '이전 검색 결과', nextMatch: '다음 검색 결과',
       alertNote: '참고', alertTip: '팁', alertImportant: '중요', alertWarning: '주의', alertCaution: '경고'
     }
@@ -95,6 +99,12 @@
   let spyPaused = false;
   let spyTimer = 0;
   let spyFrame = 0;
+  let pendingHash = '';
+  let suspendScrollSave = false;
+  let scrollSaveTimer = 0;
+  let fileSearchToken = 0;
+  let fileComposing = false;
+  let folderHits = null;
 
   const markdown = window.markdownit({ html: false, linkify: true, typographer: false });
   markdown.core.ruler.after('inline', 'task-list', (state) => {
@@ -163,6 +173,54 @@
     }
     return linkDefault(tokens, index, options, env, self);
   };
+  markdown.inline.ruler.after('emphasis', 'footnote_ref', (state, silent) => {
+    if (!state.env?.footnotes || state.src.charCodeAt(state.pos) !== 0x5B) return false;
+    const match = /^\[\^([\p{L}\p{N}_.-]+)\]/u.exec(state.src.slice(state.pos, Math.min(state.posMax, state.pos + 80)));
+    if (!match || !state.env.footnotes.has(match[1])) return false;
+    if (!silent) {
+      if (!state.env.footnoteOrder) state.env.footnoteOrder = new Map();
+      let number = state.env.footnoteOrder.get(match[1]);
+      if (!number) {
+        number = state.env.footnoteOrder.size + 1;
+        state.env.footnoteOrder.set(match[1], number);
+      }
+      const token = state.push('footnote_ref', '', 0);
+      token.meta = { number };
+    }
+    state.pos += match[0].length;
+    return true;
+  });
+  markdown.renderer.rules.footnote_ref = (tokens, index) => {
+    const number = tokens[index].meta.number;
+    return `<sup class="footnote-ref" id="fnref-${number}"><a href="#fn-${number}">${number}</a></sup>`;
+  };
+  markdown.inline.ruler.before('link', 'wiki_link', (state, silent) => {
+    const max = state.posMax;
+    if (state.pos + 1 >= max || state.src.charCodeAt(state.pos) !== 0x5B || state.src.charCodeAt(state.pos + 1) !== 0x5B) return false;
+    let end = state.pos + 2;
+    while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
+      if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
+      end += 1;
+    }
+    if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
+    const raw = state.src.slice(state.pos + 2, end);
+    const pipe = raw.indexOf('|');
+    const target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
+    let label = (pipe === -1 ? raw : raw.slice(pipe + 1)).trim();
+    if (!target) return false;
+    if (!label) label = target;
+    if (!silent) {
+      const token = state.push('wiki_link', '', 0);
+      token.meta = { target, label };
+    }
+    state.pos = end + 2;
+    return true;
+  });
+  markdown.renderer.rules.wiki_link = (tokens, index) => {
+    const { target, label } = tokens[index].meta;
+    const escape = markdown.utils.escapeHtml;
+    return `<a class="wiki-link" data-wiki="${escape(target)}" href="#">${escape(label)}</a>`;
+  };
 
   function t(key) { return words[language][key]; }
 
@@ -228,6 +286,8 @@
     });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((element) => { element.placeholder = t(element.dataset.i18nPlaceholder); });
     $('searchInput').setAttribute('aria-label', t('search'));
+    $('fileFilter').setAttribute('aria-label', t('filterFiles'));
+    if (folderHits) renderFileHits(folderHits);
     if (documentData) {
       buildOutline();
       updateFooter();
@@ -324,6 +384,8 @@
   }
 
   function setMode(value) {
+    const held = suspendScrollSave;
+    suspendScrollSave = true;
     mode = value;
     $('preview').hidden = value !== 'preview';
     $('source').hidden = value !== 'source';
@@ -332,6 +394,7 @@
     $('documentScroller').scrollTop = 0;
     updateSidebar();
     runSearch();
+    if (!held) requestAnimationFrame(() => { suspendScrollSave = false; });
   }
 
   function updateFooter() {
@@ -453,25 +516,117 @@
     return file;
   }
 
+  function splitFrontMatter(text) {
+    if (!text.startsWith('---')) return { body: text, meta: {} };
+    const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+    if (!match) return { body: text, meta: {} };
+    const meta = {};
+    for (const line of match[1].split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const field = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+      if (!field) return { body: text, meta: {} };
+      let value = field[2].trim();
+      if ((value.startsWith('"') && value.endsWith('"') && value.length >= 2)
+        || (value.startsWith("'") && value.endsWith("'") && value.length >= 2)) {
+        value = value.slice(1, -1);
+      }
+      meta[field[1].toLowerCase()] = value;
+    }
+    return { body: text.slice(match[0].length), meta };
+  }
+
+  function extractFootnotes(text) {
+    const newline = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.split(/\r?\n/);
+    const definitions = new Map();
+    let fence = null;
+    const kept = [];
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const fenceMatch = /^(?: {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fenceMatch) {
+        const marker = fenceMatch[1][0];
+        if (!fence) fence = { marker, length: fenceMatch[1].length };
+        else if (fence.marker === marker && fenceMatch[1].length >= fence.length && fenceMatch[2].trim() === '') fence = null;
+        kept.push(line);
+        continue;
+      }
+      if (!fence) {
+        const definition = /^ {0,3}\[\^([\p{L}\p{N}_.-]+)\]:[ \t]*(.*)$/u.exec(line);
+        if (definition) {
+          const parts = [definition[2]];
+          while (index + 1 < lines.length) {
+            const next = lines[index + 1];
+            if (next === '') {
+              const after = lines[index + 2];
+              if (after !== undefined && /^[ \t]/.test(after)) {
+                parts.push('');
+                index += 1;
+                continue;
+              }
+              break;
+            }
+            if (/^[ \t]/.test(next)) {
+              parts.push(next.replace(/^(?: {1,4}|\t)/, ''));
+              index += 1;
+              continue;
+            }
+            break;
+          }
+          if (!definitions.has(definition[1])) definitions.set(definition[1], parts.join('\n').trim());
+          continue;
+        }
+      }
+      kept.push(line);
+    }
+    return { body: kept.join(newline), definitions };
+  }
+
+  function prepareMarkdown(text) {
+    const matter = splitFrontMatter(text);
+    const notes = extractFootnotes(matter.body);
+    return { body: notes.body, title: matter.meta.title || '', footnotes: notes.definitions };
+  }
+
+  function renderFootnotes(env) {
+    if (!env.footnoteOrder?.size) return '';
+    const label = markdown.utils.escapeHtml(t('footnoteBack'));
+    const items = [];
+    for (const [id, number] of env.footnoteOrder) {
+      const inner = markdown.render(env.footnotes.get(id) || '');
+      items.push(`<li id="fn-${number}">${inner}<a class="footnote-back" href="#fnref-${number}" data-i18n-title="footnoteBack" title="${label}" aria-label="${label}">↩</a></li>`);
+    }
+    return `<section class="footnotes"><ol>${items.join('')}</ol></section>`;
+  }
+
   function renderDocument(data) {
+    suspendScrollSave = true;
     documentData = data;
     const version = ++renderVersion;
+    const prepared = prepareMarkdown(data.text);
     $('fileName').textContent = data.name;
     $('fileName').title = data.path || data.webRelative || data.name;
-    document.title = `${data.name} — Markdown Viewer`;
+    document.title = `${prepared.title || data.name} — Markdown Viewer`;
     $('welcome').hidden = true;
     $('reader').hidden = false;
     $('toolbar').hidden = false;
     $('returnButton').hidden = true;
     $('sourceText').textContent = data.text;
-    const safe = DOMPurify.sanitize(markdown.render(data.text), {
+    const env = { footnotes: prepared.footnotes, footnoteOrder: new Map() };
+    const safe = DOMPurify.sanitize(markdown.render(prepared.body, env) + renderFootnotes(env), {
       USE_PROFILES: { html: true },
       FORBID_ATTR: ['style'],
       RETURN_DOM_FRAGMENT: true
     });
     $('preview').replaceChildren(safe);
+    if (prepared.title && !$('preview').querySelector('h1')) {
+      const heading = document.createElement('h1');
+      heading.textContent = prepared.title;
+      $('preview').prepend(heading);
+    }
     revokeUrls();
     localizeAlerts();
+    markWikiLinks();
     buildOutline();
     updateFooter();
     $('searchInput').value = '';
@@ -485,22 +640,33 @@
     return Boolean(left.webRoot && left.webRoot === right.webRoot && left.webRelative && left.webRelative === right.webRelative);
   }
 
-  function showDocument(data, { record = true, scroll = 0 } = {}) {
+  function showDocument(data, options = {}) {
     if (!data) return;
+    const record = options.record !== false;
+    const scroll = Object.hasOwn(options, 'scroll') ? options.scroll : undefined;
+    if (documentData?.path && !$('reader').hidden && documentData.path !== data.path) {
+      rememberScroll(documentData.path, currentScroll());
+    }
+    const top = scroll ?? savedScroll(data);
     if (record) {
       if (historyIndex >= 0 && !$('reader').hidden) history[historyIndex].scroll = currentScroll();
       if (sameDocument(history[historyIndex]?.data, data)) {
         history[historyIndex].data = data;
+        history[historyIndex].scroll = top;
       } else {
         history = history.slice(0, historyIndex + 1);
-        history.push({ data, scroll: 0 });
+        history.push({ data, scroll: top });
         if (history.length > 40) history.shift();
         historyIndex = history.length - 1;
       }
     }
     renderDocument(data);
+    const hash = pendingHash;
+    pendingHash = '';
     requestAnimationFrame(() => {
-      $('documentScroller').scrollTop = scroll;
+      if (!(hash && scrollToHash(hash))) $('documentScroller').scrollTop = top;
+      if (record && history[historyIndex]) history[historyIndex].scroll = currentScroll();
+      suspendScrollSave = false;
       updateScrollSpy();
     });
     updateHistoryButtons();
@@ -511,12 +677,16 @@
   function goHistory(delta) {
     const next = historyIndex + delta;
     if (next < 0 || next >= history.length) return;
-    if (!$('reader').hidden) history[historyIndex].scroll = currentScroll();
+    if (!$('reader').hidden) {
+      history[historyIndex].scroll = currentScroll();
+      if (history[historyIndex].data?.path) rememberScroll(history[historyIndex].data.path, currentScroll());
+    }
     historyIndex = next;
     const entry = history[historyIndex];
     renderDocument(entry.data);
     requestAnimationFrame(() => {
       $('documentScroller').scrollTop = entry.scroll || 0;
+      suspendScrollSave = false;
       updateScrollSpy();
     });
     updateHistoryButtons();
@@ -529,6 +699,7 @@
   }
 
   function showWelcome() {
+    if (documentData?.path && !$('reader').hidden) rememberScroll(documentData.path, currentScroll());
     $('welcome').hidden = false;
     $('reader').hidden = true;
     $('toolbar').hidden = true;
@@ -561,6 +732,39 @@
       button.addEventListener('click', () => openPath(item.path));
       list.append(button);
     }
+  }
+
+  function readScrolls() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('markdown-viewer-scrolls') || '{}');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      return parsed;
+    } catch {
+      return {};
+    }
+  }
+
+  function savedScroll(data) {
+    if (!data?.path) return 0;
+    const value = Number(readScrolls()[data.path]);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
+  function rememberScroll(path, scroll) {
+    if (!path || !Number.isFinite(scroll)) return;
+    const map = readScrolls();
+    delete map[path];
+    if (scroll > 8) map[path] = Math.round(scroll);
+    const entries = Object.entries(map).slice(-40);
+    localStorage.setItem('markdown-viewer-scrolls', JSON.stringify(Object.fromEntries(entries)));
+  }
+
+  function scheduleScrollSave() {
+    if (suspendScrollSave || !documentData?.path || $('reader').hidden) return;
+    clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = setTimeout(() => {
+      if (documentData?.path && !$('reader').hidden) rememberScroll(documentData.path, currentScroll());
+    }, 200);
   }
 
   function rememberRecent(data) {
@@ -619,6 +823,7 @@
       list.append(button);
     }
     markCurrentFile();
+    applyFileFilter();
     updateSidebar();
   }
 
@@ -640,6 +845,8 @@
   }
 
   function clearLibrary() {
+    $('fileFilter').value = '';
+    clearFileHits();
     applyLibrary({ root: null, files: [], truncated: false });
   }
 
@@ -656,6 +863,289 @@
       applyLibrary(await invoke('list_markdown_files', { directory }));
     } catch (error) {
       console.error('Could not list the document folder:', error);
+    }
+  }
+
+  function currentLibraryRelative() {
+    if (!documentData) return '';
+    if (documentData.webRelative) return documentData.webRelative.replace(/\\/g, '/');
+    const listed = libraryFiles.find((file) => file.path && file.path === documentData.path);
+    if (listed?.relative) return listed.relative.replace(/\\/g, '/');
+    if (documentData.path && libraryRoot && isInsideRoot(documentData.path, libraryRoot)) {
+      const separator = libraryRoot.includes('\\') ? '\\' : '/';
+      const prefix = libraryRoot.endsWith(separator) ? libraryRoot : `${libraryRoot}${separator}`;
+      return documentData.path.slice(prefix.length).replace(/\\/g, '/');
+    }
+    return '';
+  }
+
+  function withoutMarkdownExtension(value) {
+    return value.replace(/\.(md|markdown)$/i, '');
+  }
+
+  function findLibraryFile(target) {
+    const wanted = target.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!wanted) return null;
+    const exact = libraryFiles.find((file) => file.relative.replace(/\\/g, '/') === wanted);
+    if (exact) return exact;
+    const wantedKey = withoutMarkdownExtension(wanted).toLocaleLowerCase();
+    const pathMatch = libraryFiles.find((file) => withoutMarkdownExtension(file.relative.replace(/\\/g, '/')).toLocaleLowerCase() === wantedKey);
+    if (pathMatch) return pathMatch;
+    const base = wantedKey.split('/').pop();
+    const matches = libraryFiles.filter((file) => withoutMarkdownExtension(file.name || file.relative.split('/').pop()).toLocaleLowerCase() === base);
+    if (!matches.length) return null;
+    if (matches.length === 1) return matches[0];
+    const directory = currentLibraryRelative().split('/').slice(0, -1).join('/');
+    const sameDirectory = matches.filter((file) => file.relative.split('/').slice(0, -1).join('/') === directory);
+    const pool = sameDirectory.length ? sameDirectory : matches;
+    return pool.slice().sort((left, right) => left.relative.length - right.relative.length || left.relative.localeCompare(right.relative))[0];
+  }
+
+  function markWikiLinks() {
+    if (!libraryFiles.length) return;
+    for (const link of $('preview').querySelectorAll('a.wiki-link')) {
+      const filePart = (link.dataset.wiki || '').split('#')[0].trim();
+      if (filePart && !findLibraryFile(filePart)) link.classList.add('wiki-missing');
+    }
+  }
+
+  function scrollToHash(slug) {
+    let decoded = slug;
+    try { decoded = decodeURIComponent(slug); } catch { /* Keep the raw fragment. */ }
+    const headings = [...$('preview').querySelectorAll('h1,h2,h3,h4,h5,h6')];
+    const heading = document.getElementById(decoded)
+      || headings.find((item) => item.id === decoded || slugify(item.textContent) === decoded || slugify(item.textContent) === slugify(decoded));
+    if (!heading) return false;
+    pauseSpy();
+    const scroller = $('documentScroller');
+    scroller.scrollTop += heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    return true;
+  }
+
+  async function openLinked(link) {
+    if (desktop && documentData?.path) {
+      const data = await invoke('read_linked_document', { documentPath: documentData.path, link });
+      showDocument(data);
+      return;
+    }
+    if (!documentData?.webRoot || !documentData.webRelative) throw new Error(t('missingNote'));
+    const relative = resolveRelative(documentData.webRelative, link);
+    if (!relative || !/\.(md|markdown)$/i.test(relative)) throw new Error(t('missingNote'));
+    const resolved = await resolveWebFile(documentData.webRoot, relative);
+    const blob = await resolved.fileHandle.getFile();
+    validateName(blob.name, blob.size);
+    showDocument({
+      name: blob.name,
+      path: null,
+      text: decodeBytes(await blob.arrayBuffer()).replace(/^\uFEFF/, ''),
+      webDir: resolved.dir,
+      webRoot: documentData.webRoot,
+      webRelative: relative
+    });
+  }
+
+  async function openWiki(target) {
+    const hashAt = target.indexOf('#');
+    const filePart = (hashAt === -1 ? target : target.slice(0, hashAt)).trim();
+    const hash = hashAt === -1 ? '' : target.slice(hashAt + 1).trim();
+    if (!filePart) {
+      if (hash) scrollToHash(hash);
+      return;
+    }
+    const listed = libraryFiles.length ? findLibraryFile(filePart) : null;
+    if (listed) {
+      pendingHash = hash;
+      await openLibraryFile(listed);
+      return;
+    }
+    const candidates = /\.(md|markdown)$/i.test(filePart)
+      ? [filePart]
+      : [`${filePart}.md`, `${filePart}.markdown`];
+    for (const candidate of candidates) {
+      try {
+        pendingHash = hash;
+        await openLinked(candidate.replace(/\\/g, '/'));
+        return;
+      } catch (error) {
+        pendingHash = '';
+        if (error?.name === 'EncodingError') {
+          showToast(t('encoding'));
+          return;
+        }
+      }
+    }
+    showToast(t('missingNote'));
+  }
+
+  function applyFileFilter() {
+    const query = $('fileFilter').value.trim().toLocaleLowerCase();
+    for (const button of $('fileList').querySelectorAll('.file-link')) {
+      const name = button.textContent.toLocaleLowerCase();
+      const relative = (button.dataset.relative || '').toLocaleLowerCase();
+      button.hidden = Boolean(query) && !name.includes(query) && !relative.includes(query);
+    }
+  }
+
+  function clearFileHits() {
+    fileSearchToken += 1;
+    folderHits = null;
+    $('fileHits').replaceChildren();
+    $('fileHits').hidden = true;
+  }
+
+  function renderFileHits(results) {
+    folderHits = results;
+    const hits = $('fileHits');
+    hits.replaceChildren();
+    hits.hidden = false;
+    if (!results.length) {
+      const empty = document.createElement('p');
+      empty.className = 'file-hit-empty';
+      empty.textContent = t('noFileHits');
+      hits.append(empty);
+      return;
+    }
+    for (const hit of results) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'file-hit';
+      const where = document.createElement('span');
+      where.className = 'file-hit-where';
+      where.textContent = `${hit.relative}:${hit.line}`;
+      const snippet = document.createElement('span');
+      snippet.className = 'file-hit-snippet';
+      snippet.textContent = hit.snippet;
+      button.append(where, snippet);
+      button.addEventListener('click', () => openFileHit(hit));
+      hits.append(button);
+    }
+  }
+
+  function decodeSearchBytes(bytes) {
+    try { return decodeBytes(bytes); } catch { /* A truncated byte may end mid-character. */ }
+    for (let trim = 1; trim <= 4 && bytes.length > trim; trim += 1) {
+      try { return decodeBytes(bytes.subarray(0, bytes.length - trim)); } catch { /* Keep trimming. */ }
+    }
+    return null;
+  }
+
+  function hitsInText(text, query) {
+    const chars = Array.from(text.slice(0, 80000));
+    const folded = [];
+    for (let index = 0; index < chars.length; index += 1) {
+      for (const lower of chars[index].toLocaleLowerCase()) folded.push({ index, char: lower });
+    }
+    const needle = [...query.toLocaleLowerCase()];
+    const matches = [];
+    let cursor = 0;
+    while (matches.length < 3 && cursor + needle.length <= folded.length) {
+      let matched = true;
+      for (let offset = 0; offset < needle.length; offset += 1) {
+        if (folded[cursor + offset].char !== needle[offset]) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) {
+        cursor += 1;
+        continue;
+      }
+      const start = folded[cursor].index;
+      let line = 1;
+      let lineStart = 0;
+      for (let index = 0; index < start; index += 1) {
+        if (chars[index] === '\n') {
+          line += 1;
+          lineStart = index + 1;
+        }
+      }
+      let lineEnd = chars.length;
+      for (let index = start; index < chars.length; index += 1) {
+        if (chars[index] === '\n') {
+          lineEnd = index;
+          break;
+        }
+      }
+      const raw = chars.slice(lineStart, lineEnd);
+      const at = start - lineStart;
+      let snippet;
+      if (raw.length <= 160) snippet = raw.join('').trim();
+      else {
+        const from = Math.max(0, at - 50);
+        const to = Math.min(raw.length, at + 80);
+        snippet = `${from > 0 ? '…' : ''}${raw.slice(from, to).join('')}${to < raw.length ? '…' : ''}`;
+      }
+      matches.push({ line, snippet });
+      cursor += Math.max(needle.length, 1);
+    }
+    return matches;
+  }
+
+  async function searchWebLibrary(query) {
+    const hits = [];
+    for (const file of libraryFiles) {
+      if (hits.length >= 40) break;
+      if (!file.handle) continue;
+      const blob = await file.handle.getFile();
+      if (blob.size > 10 * 1024 * 1024) continue;
+      const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 512 * 1024)).arrayBuffer());
+      const text = decodeSearchBytes(bytes);
+      if (!text) continue;
+      for (const match of hitsInText(text, query)) {
+        hits.push({ path: file.path || '', relative: file.relative, line: match.line, snippet: match.snippet, file });
+        if (hits.length >= 40) break;
+      }
+    }
+    return hits;
+  }
+
+  async function searchFolder() {
+    const query = $('fileFilter').value.trim();
+    const token = ++fileSearchToken;
+    if (query.length < 2 || !libraryFiles.length) {
+      clearFileHits();
+      return;
+    }
+    folderHits = null;
+    const hits = $('fileHits');
+    hits.hidden = false;
+    hits.replaceChildren();
+    const status = document.createElement('p');
+    status.className = 'file-hit-empty';
+    status.textContent = t('searching');
+    hits.append(status);
+    try {
+      const results = desktop && libraryRoot
+        ? await invoke('search_library', { directory: libraryRoot, query })
+        : await searchWebLibrary(query);
+      if (token !== fileSearchToken) return;
+      renderFileHits(results);
+    } catch (error) {
+      if (token !== fileSearchToken) return;
+      folderHits = null;
+      hits.replaceChildren();
+      const failure = document.createElement('p');
+      failure.className = 'file-hit-empty';
+      failure.textContent = localError(error);
+      hits.append(failure);
+    }
+  }
+
+  async function openFileHit(hit) {
+    const file = hit.file || libraryFiles.find((item) => (hit.path && item.path === hit.path) || item.relative === hit.relative);
+    if (!file) {
+      showToast(t('missingNote'));
+      return;
+    }
+    if (matchMedia('(max-width: 800px)').matches) {
+      sidebarOpen = false;
+      updateSidebar();
+    }
+    const query = $('fileFilter').value.trim();
+    await openLibraryFile(file);
+    if (query.length >= 2) {
+      $('searchInput').value = query;
+      runSearch();
     }
   }
 
@@ -676,6 +1166,7 @@
         webRelative: file.relative
       });
     } catch (error) {
+      pendingHash = '';
       showToast(error.name === 'EncodingError' ? t('encoding') : localError(error));
     }
   }
@@ -763,6 +1254,7 @@
       showDocument(data);
       if (options.adopt !== false) await adoptLibrary(data.path);
     } catch (error) {
+      pendingHash = '';
       forgetRecent(path);
       showToast(localError(error));
     }
@@ -924,33 +1416,20 @@
   async function handleLink(event) {
     const link = event.target.closest('a');
     if (!link || !$('preview').contains(link)) return;
+    if ('wiki' in link.dataset) {
+      event.preventDefault();
+      await openWiki(link.dataset.wiki || '');
+      return;
+    }
     const local = link.dataset.localHref;
     if (local) {
       event.preventDefault();
       const target = decodeURIComponent(local.split(/[?#]/)[0]);
       if (!/\.(md|markdown)$/i.test(target)) return;
-      if (desktop && documentData?.path) {
-        try {
-          showDocument(await invoke('read_linked_document', { documentPath: documentData.path, link: target }));
-        } catch (error) { showToast(localError(error)); }
-        return;
-      }
-      if (documentData?.webRoot && documentData.webRelative) {
-        const relative = resolveRelative(documentData.webRelative, target);
-        if (!relative || !/\.(md|markdown)$/i.test(relative)) return;
-        try {
-          const resolved = await resolveWebFile(documentData.webRoot, relative);
-          const blob = await resolved.fileHandle.getFile();
-          validateName(blob.name, blob.size);
-          showDocument({
-            name: blob.name,
-            path: null,
-            text: decodeBytes(await blob.arrayBuffer()).replace(/^\uFEFF/, ''),
-            webDir: resolved.dir,
-            webRoot: documentData.webRoot,
-            webRelative: relative
-          });
-        } catch (error) { showToast(error.name === 'EncodingError' ? t('encoding') : localError(error)); }
+      try {
+        await openLinked(target);
+      } catch (error) {
+        showToast(error.name === 'EncodingError' ? t('encoding') : localError(error));
       }
       return;
     }
@@ -985,6 +1464,7 @@
     renderDocument(entry.data);
     requestAnimationFrame(() => {
       $('documentScroller').scrollTop = entry.scroll || 0;
+      suspendScrollSave = false;
       updateScrollSpy();
     });
     updateHistoryButtons();
@@ -1054,7 +1534,24 @@
     }
     handleLink(event);
   });
+  $('fileFilter').addEventListener('compositionstart', () => { fileComposing = true; });
+  $('fileFilter').addEventListener('compositionend', () => {
+    fileComposing = false;
+    applyFileFilter();
+    clearFileHits();
+  });
+  $('fileFilter').addEventListener('input', () => {
+    if (fileComposing) return;
+    applyFileFilter();
+    clearFileHits();
+  });
+  $('fileFilter').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing || fileComposing) return;
+    event.preventDefault();
+    searchFolder();
+  });
   $('documentScroller').addEventListener('scroll', () => {
+    scheduleScrollSave();
     if (spyPaused) return;
     cancelAnimationFrame(spyFrame);
     spyFrame = requestAnimationFrame(updateScrollSpy);
@@ -1080,6 +1577,9 @@
         updateSidebar();
       }
     }
+  });
+  window.addEventListener('pagehide', () => {
+    if (documentData?.path && !$('reader').hidden) rememberScroll(documentData.path, currentScroll());
   });
   window.addEventListener('mouseup', (event) => {
     if ($('reader').hidden) return;

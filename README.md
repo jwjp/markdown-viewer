@@ -15,13 +15,15 @@ The installer is currently unsigned, so Windows SmartScreen may display a warnin
 - Read CommonMark-style Markdown with tables, task lists, strikethrough, GitHub alerts, code blocks, links, and images in the document folder
 - Highlight common code languages and copy a code block
 - Navigate with a heading outline that follows the section in view, search the rendered page or source, and move back and forward between documents
+- Read folder notes with YAML front matter, footnotes, and `[[wiki links]]` to other files in the folder
+- Filter the file list by name, and press Enter to search inside the folder. The Windows app restores a file's scroll position
 - Adjust text size and line width, print, and use light, dark, or the system theme
 - Switch between English and Korean, with a Korean serif face for the document body
 - Open a file or a folder through the picker, drag and drop, or Windows Explorer. Recent files are remembered in the Windows app
 - Read documents offline with no account or telemetry
 - Check for a new Windows version and install a verified update in the app
 
-Raw HTML in Markdown is displayed as text. Remote images are not loaded. Local PNG, JPEG, GIF, and WebP images are shown when they are inside the opened document's folder. Opening a folder in the Windows app, or in a browser that supports the File System Access API, also makes those neighboring images and relative Markdown links available. Choosing a single file in the browser cannot grant access to neighboring files, so images fall back to their alt text. Documents can be UTF-8, UTF-16, or Korean CP949, up to 10 MB. Local images are limited to 8 MB each. Folder view skips hidden directories and `node_modules`, `target`, and `dist`, and lists at most 500 Markdown files.
+Raw HTML in Markdown is displayed as text. Remote images are not loaded. Local PNG, JPEG, GIF, and WebP images are shown when they are inside the opened document's folder. Opening a folder in the Windows app, or in a browser that supports the File System Access API, also makes those neighboring images and relative Markdown links available. The file list can be filtered by name, and Enter searches the text of the Markdown files in that folder. A `[[note]]` link opens the matching file. A leading YAML block is hidden in the preview; its `title` is shown when the note has no heading. Footnotes written as `[^id]` are collected at the end of the preview. The Windows app restores the scroll position the next time that file is opened. Choosing a single file in the browser cannot grant access to neighboring files, so images fall back to their alt text. Documents can be UTF-8, UTF-16, or Korean CP949, up to 10 MB. Local images are limited to 8 MB each. Folder view skips hidden directories and `node_modules`, `target`, and `dist`, and lists at most 500 Markdown files.
 
 ## App updates
 

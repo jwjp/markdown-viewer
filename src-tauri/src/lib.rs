@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     fs,
+    io::Read,
     path::{Component, Path, PathBuf},
 };
 
@@ -13,6 +14,10 @@ const MAX_DOCUMENT_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LIBRARY_FILES: usize = 500;
 const MAX_LIBRARY_DEPTH: u32 = 8;
+const MAX_SEARCH_HITS: usize = 40;
+const MAX_HITS_PER_FILE: usize = 3;
+const MAX_SEARCH_CHARS: usize = 80_000;
+const MAX_SEARCH_PREFIX: u64 = 512 * 1024;
 
 struct StartupFile(Option<PathBuf>);
 struct ReadyUpdate(std::sync::Mutex<Option<(Update, Vec<u8>)>>);
@@ -253,6 +258,161 @@ fn push_library_file(root: &Path, path: &Path, files: &mut Vec<LibraryFile>) {
     });
 }
 
+fn read_search_text(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    let truncated = metadata.len() > MAX_SEARCH_PREFIX;
+    file.take(MAX_SEARCH_PREFIX).read_to_end(&mut bytes).ok()?;
+    let text = if truncated {
+        decode_truncated(&bytes)?
+    } else {
+        decode_text(&bytes).ok()?
+    };
+    Some(text.chars().take(MAX_SEARCH_CHARS).collect())
+}
+
+fn utf8_trimmed(bytes: &[u8]) -> Option<&str> {
+    let mut end = bytes.len();
+    for _ in 0..4 {
+        if let Ok(text) = std::str::from_utf8(&bytes[..end]) {
+            return Some(text);
+        }
+        if end == 0 {
+            break;
+        }
+        end -= 1;
+    }
+    None
+}
+
+fn decode_truncated(bytes: &[u8]) -> Option<String> {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return utf8_trimmed(&bytes[3..]).map(str::to_string);
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        let end = bytes.len() - (bytes.len() % 2);
+        return (end >= 2)
+            .then(|| decode_text(&bytes[..end]).ok())
+            .flatten();
+    }
+    if let Some(text) = utf8_trimmed(bytes) {
+        return Some(text.to_string());
+    }
+    let mut end = bytes.len();
+    for _ in 0..2 {
+        if let Ok(text) = decode_with(EUC_KR, &bytes[..end]) {
+            return Some(text);
+        }
+        if end == 0 {
+            break;
+        }
+        end -= 1;
+    }
+    None
+}
+
+fn lowercase_chars(value: &str) -> Vec<char> {
+    value.chars().flat_map(char::to_lowercase).collect()
+}
+
+fn line_snippet(text: &str, byte_index: usize) -> (usize, String) {
+    let line = text[..byte_index]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1;
+    let line_start = text[..byte_index]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let line_end = text[byte_index..]
+        .find('\n')
+        .map(|index| byte_index + index)
+        .unwrap_or(text.len());
+    let raw = &text[line_start..line_end];
+    let chars: Vec<char> = raw.chars().collect();
+    let snippet = if chars.len() <= 160 {
+        raw.trim().to_string()
+    } else {
+        let at = text[line_start..byte_index].chars().count();
+        let start = at.saturating_sub(50);
+        let end = (at + 80).min(chars.len());
+        let mut owned = String::new();
+        if start > 0 {
+            owned.push('…');
+        }
+        owned.extend(chars[start..end].iter());
+        if end < chars.len() {
+            owned.push('…');
+        }
+        owned
+    };
+    (line, snippet)
+}
+
+fn find_in_text(text: &str, needle: &[char]) -> Vec<(usize, String)> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut folded = Vec::new();
+    for (index, (_, ch)) in chars.iter().enumerate() {
+        for lower in ch.to_lowercase() {
+            folded.push((index, lower));
+        }
+    }
+    let mut matches = Vec::new();
+    let mut cursor = 0;
+    while matches.len() < MAX_HITS_PER_FILE && cursor + needle.len() <= folded.len() {
+        let matched = folded[cursor..cursor + needle.len()]
+            .iter()
+            .zip(needle.iter())
+            .all(|(item, expected)| item.1 == *expected);
+        if matched {
+            let byte = chars[folded[cursor].0].0;
+            matches.push(line_snippet(text, byte));
+            cursor += needle.len();
+        } else {
+            cursor += 1;
+        }
+    }
+    matches
+}
+
+fn search_in_library(directory: &Path, query: &str) -> Result<Vec<SearchHit>, String> {
+    let query = query.trim();
+    if query.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+    let listing = list_library(directory)?;
+    let needle = lowercase_chars(query);
+    let mut hits = Vec::new();
+    for file in &listing.files {
+        if hits.len() >= MAX_SEARCH_HITS {
+            break;
+        }
+        let Some(text) = read_search_text(Path::new(&file.path)) else {
+            continue;
+        };
+        for (line, snippet) in find_in_text(&text, &needle) {
+            hits.push(SearchHit {
+                path: file.path.clone(),
+                relative: file.relative.clone(),
+                line,
+                snippet,
+            });
+            if hits.len() >= MAX_SEARCH_HITS {
+                break;
+            }
+        }
+    }
+    Ok(hits)
+}
+
 fn preferred_document(listing: &LibraryListing) -> Option<Document> {
     let mut indexes: Vec<usize> = (0..listing.files.len()).collect();
     indexes.sort_by_key(|index| {
@@ -287,6 +447,14 @@ struct LibraryListing {
     root: String,
     files: Vec<LibraryFile>,
     truncated: bool,
+}
+
+#[derive(serde::Serialize)]
+struct SearchHit {
+    path: String,
+    relative: String,
+    line: usize,
+    snippet: String,
 }
 
 #[derive(serde::Serialize)]
@@ -332,6 +500,11 @@ fn read_linked_document(document_path: String, link: String) -> Result<Document,
 #[tauri::command]
 fn list_markdown_files(directory: String) -> Result<LibraryListing, String> {
     list_library(Path::new(&directory))
+}
+
+#[tauri::command]
+fn search_library(directory: String, query: String) -> Result<Vec<SearchHit>, String> {
+    search_in_library(Path::new(&directory), &query)
 }
 
 #[tauri::command]
@@ -405,6 +578,7 @@ pub fn run() {
             read_document,
             read_linked_document,
             list_markdown_files,
+            search_library,
             open_any,
             read_relative_image,
             prepare_update,
@@ -504,6 +678,30 @@ mod tests {
         );
         assert!(read_document_link(&document, "/etc/passwd").is_err());
         assert!(read_document_link(&document, "https://example.com/a.md").is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn library_search_finds_note_text_and_skips_dependencies() {
+        let dir = scratch_dir();
+        fs::create_dir_all(dir.join("nested")).unwrap();
+        fs::create_dir_all(dir.join("node_modules")).unwrap();
+        fs::write(
+            dir.join("a.md"),
+            "Token one\nToken two\nToken three\nToken four\n",
+        )
+        .unwrap();
+        fs::write(dir.join("nested").join("b.md"), "nothing here").unwrap();
+        fs::write(dir.join("node_modules").join("skip.md"), "Token hidden").unwrap();
+
+        let hits = search_in_library(&dir, "TOKEN").unwrap();
+        assert_eq!(hits.len(), 3);
+        assert!(hits.iter().all(|hit| hit.relative == "a.md"));
+        assert_eq!(hits[0].line, 1);
+        assert_eq!(hits[1].line, 2);
+        assert!(hits[0].snippet.to_lowercase().contains("token"));
+        assert!(search_in_library(&dir, "t").unwrap().is_empty());
+        assert!(search_in_library(&dir, "   ").unwrap().is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 }

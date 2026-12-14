@@ -448,6 +448,65 @@ a {
   max-height: 48%;
   padding-bottom: 6px;
 }
+.files .outline-heading {
+  padding-bottom: 8px;
+}
+.file-filter {
+  width: calc(100% - 22px);
+  margin: 0 11px 10px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.file-filter:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.file-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.file-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  overflow: hidden;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.file-hit:hover {
+  background: #e8eefb;
+  color: var(--blue);
+}
+.file-hit-where {
+  font-weight: 650;
+}
+.file-hit-snippet,
+.file-hit-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-hit-empty {
+  margin: 0 11px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
 .outline {
   flex: 1;
 }
@@ -655,6 +714,31 @@ a {
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
+.markdown-body .wiki-link {
+  text-decoration-style: dotted;
+}
+.markdown-body .wiki-missing {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.markdown-body .footnotes {
+  margin-top: 2.2em;
+  border-top: 1px solid var(--line);
+  padding-top: 0.8em;
+  color: var(--muted);
+  font-size: 0.92em;
+}
+.markdown-body .footnotes li {
+  margin: 0.35em 0;
+}
+.markdown-body .footnote-ref {
+  font-size: 0.75em;
+  line-height: 0;
+}
+.markdown-body .footnote-back {
+  margin-left: 0.35em;
+  text-decoration: none;
+}
 .markdown-body input[type="checkbox"] {
   pointer-events: none;
   accent-color: var(--blue);
@@ -826,7 +910,8 @@ html[data-theme="dark"] .welcome {
 html[data-theme="dark"] .outline a:hover,
 html[data-theme="dark"] .outline a.active,
 html[data-theme="dark"] .file-link:hover,
-html[data-theme="dark"] .file-link.active {
+html[data-theme="dark"] .file-link.active,
+html[data-theme="dark"] .file-hit:hover {
   background: #2c3e5e;
 }
 html[data-theme="dark"] .alert-note { --alert: #9db7ff; }
