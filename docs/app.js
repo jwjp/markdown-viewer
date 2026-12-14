@@ -310,7 +310,7 @@
     const hash = target.indexOf('#');
     if (hash !== -1) target = target.slice(0, hash).trim();
     target = target.replace(/\\/g, '/');
-    if (!/\.(png|jpe?g|gif|webp)$/i.test(target)) return false;
+    if (!NoteModel.isImageFile(target)) return false;
     const label = (pipe === -1 ? '' : raw.slice(pipe + 1)).trim() || target.split('/').pop();
     if (!silent) {
       const token = state.push('wiki_image', '', 0);
@@ -1290,8 +1290,7 @@
       || headings.find((item) => item.id === decoded || slugify(item.textContent) === decoded || slugify(item.textContent) === slugify(decoded));
     if (!heading) return false;
     pauseSpy();
-    const scroller = $('documentScroller');
-    scroller.scrollTop += heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    heading.scrollIntoView({ behavior: 'auto', block: 'start' });
     return true;
   }
 
@@ -1322,7 +1321,7 @@
     const filePart = (hashAt === -1 ? target : target.slice(0, hashAt)).trim();
     const hash = hashAt === -1 ? '' : target.slice(hashAt + 1).trim();
     if (!filePart) {
-      if (hash) scrollToHash(hash);
+      if (hash) requestAnimationFrame(() => scrollToHash(hash));
       return;
     }
     const listed = libraryFiles.length ? findLibraryFile(filePart) : null;
@@ -1828,11 +1827,17 @@
     const local = link.dataset.localHref;
     if (local) {
       event.preventDefault();
-      const target = decodeURIComponent(local.split(/[?#]/)[0]);
-      if (!/\.(md|markdown)$/i.test(target)) return;
+      const hashAt = local.indexOf('#');
+      const pathPart = (hashAt === -1 ? local : local.slice(0, hashAt)).split('?')[0];
+      const fragment = hashAt === -1 ? '' : local.slice(hashAt + 1);
+      let target = pathPart;
+      try { target = decodeURIComponent(pathPart); } catch { /* Keep the raw path. */ }
+      if (!target || !/\.(md|markdown)$/i.test(target)) return;
+      pendingHash = fragment;
       try {
         await openLinked(target);
       } catch (error) {
+        pendingHash = '';
         showToast(error.name === 'EncodingError' ? t('encoding') : localError(error));
       }
       return;
@@ -1840,13 +1845,8 @@
     const href = link.getAttribute('href');
     if (href?.startsWith('#')) {
       event.preventDefault();
-      const slug = decodeURIComponent(href.slice(1));
-      const headings = [...$('preview').querySelectorAll('h1,h2,h3,h4,h5,h6')];
-      const heading = document.getElementById(slug) || headings.find((item) => slugify(item.textContent) === slug);
-      if (heading) {
-        pauseSpy();
-        heading.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
-      }
+      const fragment = href.slice(1);
+      requestAnimationFrame(() => scrollToHash(fragment));
       return;
     }
     if (href && /^https?:\/\//i.test(href)) {

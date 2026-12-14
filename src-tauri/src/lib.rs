@@ -947,6 +947,14 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
     (length >= 3).then_some((marker, length))
 }
 
+fn is_local_image(target: &str) -> bool {
+    let normalized = target.replace('\\', "/");
+    let lower = normalized.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+        .iter()
+        .any(|extension| lower.ends_with(extension))
+}
+
 fn wiki_links_outside_code(text: &str) -> Vec<(usize, String, String)> {
     let mut links = Vec::new();
     let mut fence: Option<(char, usize)> = None;
@@ -977,7 +985,9 @@ fn wiki_links_outside_code(text: &str) -> Vec<(usize, String, String)> {
                     let raw = &masked[index + 2..index + 2 + end];
                     let head = raw.split('|').next().unwrap_or(raw).trim();
                     let file_part = head.split('#').next().unwrap_or(head).trim();
-                    if !file_part.is_empty() {
+                    if !file_part.is_empty()
+                        && !(index > 0 && bytes[index - 1] == b'!' && is_local_image(file_part))
+                    {
                         let trimmed = line.trim();
                         let snippet = if trimmed.chars().count() <= 160 {
                             trimmed.to_string()

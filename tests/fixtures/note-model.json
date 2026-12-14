@@ -164,9 +164,9 @@
       "targets": ["Alpha", "Beta"]
     },
     {
-      "name": "an image embed still exposes the inner target",
-      "text": "![[photo.png|Diagram]]\n",
-      "targets": ["photo.png"]
+      "name": "an image embed is not a note link",
+      "text": "![[photo.png|Diagram]]\nSee ![[Alpha]] and [[Beta]]\n![[shots/photo.JPEG#crop]]\n[[photo.png]]\n",
+      "targets": ["Alpha", "Beta", "photo.png"]
     }
   ]
 }

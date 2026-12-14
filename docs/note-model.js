@@ -226,6 +226,11 @@
     return masked;
   }
 
+  function isImageFile(target) {
+    const file = String(target || '').split('#')[0].trim().replace(/\\/g, '/');
+    return /\.(png|jpe?g|gif|webp)$/i.test(file);
+  }
+
   function wikiFileTargets(text) {
     const lines = text.split(/\r?\n/);
     let fence = null;
@@ -249,6 +254,7 @@
         const head = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
         const filePart = head.split('#')[0].trim();
         if (!filePart) continue;
+        if (match.index > 0 && masked[match.index - 1] === '!' && isImageFile(filePart)) continue;
         const snippet = line.trim();
         found.push({
           line: number + 1,
@@ -264,6 +270,7 @@
     noteMeta,
     previewDocument,
     findLibraryFile,
+    isImageFile,
     wikiFileTargets
   };
 })(globalThis);

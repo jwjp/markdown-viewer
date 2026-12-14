@@ -219,6 +219,49 @@ Body text.
   await page.waitForTimeout(200);
   assert.equal(await page.locator('#searchCount').textContent(), '1/2');
   await page.locator('#previewButton').click();
+  const jump = [
+    '# Top',
+    '',
+    '[Words](<#Later section>)',
+    '',
+    '[[#Later section]]',
+    '',
+    ...Array.from({ length: 40 }, () => 'filler line\n'),
+    '',
+    '## Later section',
+    '',
+    'Landed here.',
+    '',
+    ...Array.from({ length: 30 }, () => 'after the heading\n')
+  ].join('\n');
+  await page.locator('#fileInput').setInputFiles({
+    name: 'jump.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(jump)
+  });
+  await page.locator('#preview h1', { hasText: 'Top' }).waitFor();
+  const headingGap = () => page.evaluate(() => {
+    const heading = document.querySelector('#preview h2');
+    const scroller = document.querySelector('#documentScroller');
+    return heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  });
+  const headingSettled = () => page.waitForFunction(() => {
+    const heading = document.querySelector('#preview h2');
+    const scroller = document.querySelector('#documentScroller');
+    const gap = heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    return gap > 20 && gap < 45;
+  });
+  assert.equal((await headingGap()) > 400, true);
+  await page.locator('#preview a', { hasText: /^Words$/ }).click();
+  await headingSettled();
+  await page.evaluate(() => {
+    const scroller = document.querySelector('#documentScroller');
+    scroller.style.scrollBehavior = 'auto';
+    scroller.scrollTop = 0;
+  });
+  assert.equal((await headingGap()) > 400, true);
+  await page.locator('#preview a.wiki-link').click();
+  await headingSettled();
   assert.deepEqual(errors, []);
 
   const systemPage = await browser.newPage({ viewport: { width: 1280, height: 850 }, colorScheme: 'dark' });
@@ -353,6 +396,60 @@ Body text.
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), '태그로 거르기');
   assert.deepEqual(tagErrors, []);
   await tagPage.close();
+
+  const linkPage = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  await linkPage.addInitScript(() => {
+    localStorage.removeItem('markdown-viewer-folder');
+    localStorage.removeItem('markdown-viewer-recent');
+    localStorage.removeItem('markdown-viewer-scrolls');
+    window.linked = [];
+    window.__TAURI__ = {
+      core: {
+        invoke: async (command, args) => {
+          if (command === 'startup_open') {
+            return {
+              kind: 'file',
+              document: {
+                name: 'start.md',
+                path: 'C:\\notes\\start.md',
+                text: '# Start\n\n[Other](other.md#Target)\n'
+              }
+            };
+          }
+          if (command === 'prepare_update') return null;
+          if (command === 'list_markdown_files') return { root: 'C:\\notes', truncated: false, files: [] };
+          if (command === 'backlinks') return [];
+          if (command === 'read_linked_document') {
+            window.linked.push(args);
+            return {
+              name: 'other.md',
+              path: 'C:\\notes\\other.md',
+              text: ['# Other', '', ...Array.from({ length: 40 }, () => 'paragraph'), '', '## Target', '', 'Landed.', '', ...Array.from({ length: 30 }, () => 'after')].join('\n\n')
+            };
+          }
+          throw new Error(`Unexpected command: ${command}`);
+        }
+      }
+    };
+  });
+  const linkErrors = [];
+  linkPage.on('pageerror', (error) => linkErrors.push(error.message));
+  await linkPage.goto(pathToFileURL(resolve('docs/index.html')).href);
+  await linkPage.locator('#preview a', { hasText: 'Other' }).waitFor();
+  await linkPage.locator('#preview a', { hasText: 'Other' }).click();
+  await linkPage.locator('#preview h2', { hasText: 'Target' }).waitFor();
+  await linkPage.waitForFunction(() => {
+    const heading = document.querySelector('#preview h2');
+    const scroller = document.querySelector('#documentScroller');
+    if (!heading || !scroller) return false;
+    const gap = heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    return gap > 20 && gap < 45;
+  });
+  assert.deepEqual(await linkPage.evaluate(() => window.linked), [
+    { documentPath: 'C:\\notes\\start.md', link: 'other.md' }
+  ]);
+  assert.deepEqual(linkErrors, []);
+  await linkPage.close();
   console.log('Browser smoke test passed.');
 } finally {
   await browser.close();
