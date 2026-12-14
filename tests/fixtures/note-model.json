@@ -1,0 +1,172 @@
+{
+  "notes": [
+    {
+      "name": "yaml list tags stay out of the preview",
+      "text": "---\ntitle: \"Plan\"\ntags:\n  - alpha\n  - beta\n  - Alpha\n---\n# Ignored\n",
+      "title": "Plan",
+      "previewTitle": "Plan",
+      "tags": ["alpha", "beta"],
+      "body": "# Ignored\n"
+    },
+    {
+      "name": "comma tags and a collapsed title",
+      "text": "---\ntitle: \"Team   meeting\"\ntags: work, \"home office\"\n---\n# Ignored\n",
+      "title": "Team meeting",
+      "previewTitle": "Team meeting",
+      "tags": ["work", "home office"],
+      "body": "# Ignored\n"
+    },
+    {
+      "name": "a quoted tag keeps its comma",
+      "text": "---\ntags: \"home, office\"\n---\n# Tasks\n",
+      "title": "Tasks",
+      "previewTitle": "",
+      "tags": ["home, office"],
+      "body": "# Tasks\n"
+    },
+    {
+      "name": "crlf list tags",
+      "text": "---\r\ntitle: Nested\r\ntags:\r\n  - work\r\n---\r\n\r\nHello\r\n",
+      "title": "Nested",
+      "previewTitle": "Nested",
+      "tags": ["work"],
+      "body": "\r\nHello\r\n"
+    },
+    {
+      "name": "invalid front matter stays in the body",
+      "text": "---\n- stray\n---\n# Kept\n",
+      "title": "Kept",
+      "previewTitle": "",
+      "tags": [],
+      "body": "---\n- stray\n---\n# Kept\n"
+    },
+    {
+      "name": "a loose field is not front matter",
+      "text": "---\nnot a field\n---\n\n# Kept\n",
+      "title": "Kept",
+      "previewTitle": "",
+      "tags": [],
+      "body": "---\nnot a field\n---\n\n# Kept\n"
+    },
+    {
+      "name": "empty front matter uses the following heading",
+      "text": "---\n---\n# After\n",
+      "title": "After",
+      "previewTitle": "",
+      "tags": [],
+      "body": "# After\n"
+    },
+    {
+      "name": "headings inside fences are skipped",
+      "text": "```\n# Hidden\n```\n\n# Real\n",
+      "title": "Real",
+      "previewTitle": "",
+      "tags": [],
+      "body": "```\n# Hidden\n```\n\n# Real\n"
+    },
+    {
+      "name": "setext heading",
+      "text": "Setext title\n===\n",
+      "title": "Setext title",
+      "previewTitle": "",
+      "tags": [],
+      "body": "Setext title\n===\n"
+    },
+    {
+      "name": "closing hashes need whitespace before them",
+      "text": "# Hello#\n\n# Hello #\n",
+      "title": "Hello#",
+      "previewTitle": "",
+      "tags": [],
+      "body": "# Hello#\n\n# Hello #\n"
+    },
+    {
+      "name": "no heading",
+      "text": "no heading\n",
+      "title": "",
+      "previewTitle": "",
+      "tags": [],
+      "body": "no heading\n"
+    },
+    {
+      "name": "long titles are shortened and overlong tags are dropped",
+      "text": "---\ntitle: \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\ntags: [bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, cccccccccccccccccccccccccccccccccccccccccccccccc]\n---\n",
+      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+      "previewTitle": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+      "tags": ["cccccccccccccccccccccccccccccccccccccccccccccccc"],
+      "body": ""
+    }
+  ],
+  "wiki": [
+    {
+      "name": "the same folder wins when names collide",
+      "files": [
+        { "name": "Alpha.md", "relative": "Alpha.md" },
+        { "name": "Alpha.md", "relative": "nested/Alpha.md" }
+      ],
+      "from": "nested/linker.md",
+      "target": "Alpha",
+      "resolved": "nested/Alpha.md"
+    },
+    {
+      "name": "a path target stays on that path",
+      "files": [
+        { "name": "Alpha.md", "relative": "Alpha.md" },
+        { "name": "Alpha.md", "relative": "nested/Alpha.md" }
+      ],
+      "from": "pointer.md",
+      "target": "nested/Alpha.md",
+      "resolved": "nested/Alpha.md"
+    },
+    {
+      "name": "a leading dot slash is ignored",
+      "files": [
+        { "name": "Alpha.md", "relative": "Alpha.md" }
+      ],
+      "from": "notes.md",
+      "target": "./Alpha",
+      "resolved": "Alpha.md"
+    },
+    {
+      "name": "the same folder beats a shorter path elsewhere",
+      "files": [
+        { "name": "a.md", "relative": "a.md" },
+        { "name": "a.md", "relative": "nested/a.md" }
+      ],
+      "from": "nested/linker.md",
+      "target": "a",
+      "resolved": "nested/a.md"
+    },
+    {
+      "name": "equal lengths use path order",
+      "files": [
+        { "name": "a.md", "relative": "other/a.md" },
+        { "name": "a.md", "relative": "notes/a.md" }
+      ],
+      "from": "pointer.md",
+      "target": "a",
+      "resolved": "notes/a.md"
+    },
+    {
+      "name": "a missing note resolves to nothing",
+      "files": [
+        { "name": "Alpha.md", "relative": "Alpha.md" }
+      ],
+      "from": "Alpha.md",
+      "target": "Missing",
+      "resolved": null
+    }
+  ],
+  "links": [
+    {
+      "name": "aliases and headings are kept while code is skipped",
+      "text": "See [[Alpha#Heading|the note]]\n```\n[[Hidden]]\n```\n`[[Also]]`\n[[Beta]]\n",
+      "targets": ["Alpha", "Beta"]
+    },
+    {
+      "name": "an image embed still exposes the inner target",
+      "text": "![[photo.png|Diagram]]\n",
+      "targets": ["photo.png"]
+    }
+  ]
+}

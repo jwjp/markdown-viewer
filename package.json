@@ -5,6 +5,7 @@
   "description": "Offline, read-only Markdown viewer for Windows and the web",
   "scripts": {
     "vendor": "node scripts/copy-vendor.mjs",
+    "test:model": "node tests/note-model.mjs",
     "test:smoke": "node tests/smoke.mjs",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",

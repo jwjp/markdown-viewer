@@ -24,6 +24,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Prepare browser libraries
         run: npm run vendor
+      - name: Note model fixtures
+        run: npm run test:model
       - name: Browser smoke test
         run: npm run test:smoke
       - name: Build Windows installer

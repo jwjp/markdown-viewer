@@ -518,12 +518,29 @@ fn atx_heading(line: &str) -> Option<String> {
     if after != ' ' && after != '\t' {
         return None;
     }
-    let mut heading = rest[hashes..].trim();
-    heading = heading.trim_end_matches('#').trim();
+    let heading = strip_atx_closing(rest[hashes..].trim());
     if heading.is_empty() {
         return None;
     }
     Some(clean_title(heading))
+}
+
+/// Closing `#` runs count only when whitespace comes before them, matching
+/// CommonMark and `docs/note-model.js`.
+fn strip_atx_closing(heading: &str) -> &str {
+    let trimmed = heading.trim();
+    let bytes = trimmed.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && bytes[end - 1] == b'#' {
+        end -= 1;
+    }
+    if end == bytes.len() || end == 0 {
+        return trimmed;
+    }
+    if trimmed[..end].chars().next_back().is_some_and(|ch| ch.is_whitespace()) {
+        return trimmed[..end].trim_end();
+    }
+    trimmed
 }
 
 fn setext_heading(line: &str, underline: &str) -> Option<String> {
@@ -1332,5 +1349,77 @@ mod tests {
         assert_eq!(title("stray.md"), "Kept");
         assert!(tags_of("stray.md").is_empty());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn note_model_matches_shared_fixtures() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/note-model.json");
+        let text = fs::read_to_string(&path).unwrap();
+        let fixtures: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for case in fixtures["notes"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let source = case["text"].as_str().unwrap();
+            let (title, tags) = note_meta(source);
+            assert_eq!(title, case["title"].as_str().unwrap(), "{name}");
+            let expected_tags: Vec<String> = case["tags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(tags, expected_tags, "{name}");
+            let body = valid_front_matter(source)
+                .map(|(_, body)| body.to_string())
+                .unwrap_or_else(|| source.to_string());
+            assert_eq!(body, case["body"].as_str().unwrap(), "{name}");
+            let preview_title = valid_front_matter(source)
+                .and_then(|(matter, _)| matter.title)
+                .map(|value| clean_title(&value))
+                .unwrap_or_default();
+            assert_eq!(preview_title, case["previewTitle"].as_str().unwrap(), "{name}");
+        }
+        for case in fixtures["wiki"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let files: Vec<LibraryFile> = case["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| LibraryFile {
+                    name: file["name"].as_str().unwrap().to_string(),
+                    path: String::new(),
+                    relative: file["relative"].as_str().unwrap().to_string(),
+                    title: String::new(),
+                    tags: Vec::new(),
+                })
+                .collect();
+            let resolved = resolve_wiki_target(
+                &files,
+                case["from"].as_str().unwrap(),
+                case["target"].as_str().unwrap(),
+            );
+            match (resolved, case["resolved"].as_str()) {
+                (Some(index), Some(relative)) => assert_eq!(files[index].relative, relative, "{name}"),
+                (None, None) => {}
+                (found, expected) => panic!(
+                    "{name}: resolved {:?} expected {:?}",
+                    found.map(|index| files[index].relative.as_str()),
+                    expected
+                ),
+            }
+        }
+        for case in fixtures["links"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let found: Vec<String> = wiki_links_outside_code(case["text"].as_str().unwrap())
+                .into_iter()
+                .map(|(_, target, _)| target)
+                .collect();
+            let expected: Vec<String> = case["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(found, expected, "{name}");
+        }
     }
 }

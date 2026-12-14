@@ -61,7 +61,7 @@ Run `./scripts/build-release.ps1` for a signed local build, or push a `v<version
 
 ## Development
 
-The interface lives in `docs/`. Tauri commands and installer settings live in `src-tauri/`. `src-tauri/windows/installer.nsi` is based on the Tauri 2.11.5 NSIS template; review it when upgrading the Tauri CLI. Open a pull request with a reproducible issue or improvement. Please write code comments and primary docs in English and update the Korean README for user-facing changes.
+The interface lives in `docs/`. Tauri commands and installer settings live in `src-tauri/`. `npm run test:model` checks `tests/fixtures/note-model.json` against `docs/note-model.js`. The same file is checked by the Rust unit tests, so preview titles, tags, and wiki targets stay aligned. `src-tauri/windows/installer.nsi` is based on the Tauri 2.11.5 NSIS template; review it when upgrading the Tauri CLI. Open a pull request with a reproducible issue or improvement. Please write code comments and primary docs in English and update the Korean README for user-facing changes.
 
 Markdown rendering uses [markdown-it](https://github.com/markdown-it/markdown-it) and [DOMPurify](https://github.com/cure53/DOMPurify). Code highlighting uses [highlight.js](https://github.com/highlightjs/highlight.js). The reading font is [Noto Serif KR](https://fonts.google.com/noto/specimen/Noto+Serif+KR). License notices are in `docs/vendor/` and `docs/fonts/`.
 

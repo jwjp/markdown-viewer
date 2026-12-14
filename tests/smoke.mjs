@@ -153,6 +153,26 @@ See the note[^1] and [[Other note]].
   await page.locator('#sourceButton').click();
   assert.match(await page.locator('#sourceText').textContent(), /title: Front title/);
   assert.match(await page.locator('#sourceText').textContent(), /\[\^1\]: The footnote text/);
+  const listed = `---
+title: "Listed plan"
+tags:
+  - alpha
+  - beta
+---
+
+Body text.
+`;
+  await page.locator('#previewButton').click();
+  await page.locator('#fileInput').setInputFiles({
+    name: 'listed.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(listed)
+  });
+  await page.locator('#preview h1', { hasText: 'Listed plan' }).waitFor();
+  const listedText = await page.locator('#preview').innerText();
+  assert.equal(listedText.includes('title:'), false);
+  assert.equal(listedText.includes('alpha'), false);
+  assert.match(listedText, /Body text/);
   assert.deepEqual(errors, []);
 
   const systemPage = await browser.newPage({ viewport: { width: 1280, height: 850 }, colorScheme: 'dark' });
