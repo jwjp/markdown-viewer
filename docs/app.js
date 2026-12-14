@@ -179,6 +179,78 @@
     }
     return linkDefault(tokens, index, options, env, self);
   };
+  function pushMath(state, content, display) {
+    const token = state.push(display ? 'math_block' : 'math_inline', display ? 'div' : 'span', 0);
+    token.content = content;
+    token.block = display;
+    return token;
+  }
+  function renderMathToken(tokens, index) {
+    const token = tokens[index];
+    const display = token.block || token.type === 'math_block';
+    const tag = display ? 'div' : 'span';
+    return `<${tag} class="math-pending" data-display="${display ? 'true' : 'false'}">${markdown.utils.escapeHtml(token.content)}</${tag}>`;
+  }
+  markdown.renderer.rules.math_inline = renderMathToken;
+  markdown.renderer.rules.math_block = renderMathToken;
+  markdown.block.ruler.before('fence', 'math_block', (state, startLine, endLine, silent) => {
+    const start = state.bMarks[startLine] + state.tShift[startLine];
+    const line = state.src.slice(start, state.eMarks[startLine]);
+    const marker = line.startsWith('$$') ? '$$' : (line.startsWith('\\[') ? '\\[' : '');
+    if (!marker) return false;
+    const closer = marker === '$$' ? '$$' : '\\]';
+    const rest = line.slice(marker.length);
+    const sameLine = rest.indexOf(closer);
+    if (sameLine !== -1 && rest.slice(sameLine + closer.length).trim() === '') {
+      const content = rest.slice(0, sameLine).trim();
+      if (!content) return false;
+      if (silent) return true;
+      pushMath(state, content, true).map = [startLine, startLine + 1];
+      state.line = startLine + 1;
+      return true;
+    }
+    if (rest.trim() !== '') return false;
+    let next = startLine + 1;
+    for (; next < endLine; next += 1) {
+      const from = state.bMarks[next] + state.tShift[next];
+      if (state.src.slice(from, state.eMarks[next]).trim() === closer) break;
+    }
+    if (next >= endLine) return false;
+    const content = state.getLines(startLine + 1, next, state.blkIndent, false).trim();
+    if (!content) return false;
+    if (silent) return true;
+    pushMath(state, content, true).map = [startLine, next + 1];
+    state.line = next + 1;
+    return true;
+  });
+  markdown.inline.ruler.before('escape', 'math_inline', (state, silent) => {
+    if (state.src.startsWith('\\(', state.pos)) {
+      const end = state.src.indexOf('\\)', state.pos + 2);
+      if (end === -1 || end + 2 > state.posMax) return false;
+      const content = state.src.slice(state.pos + 2, end);
+      if (!content.trim() || content.includes('\n')) return false;
+      if (!silent) pushMath(state, content, false);
+      state.pos = end + 2;
+      return true;
+    }
+    if (state.src.charCodeAt(state.pos) !== 0x24 || state.src.charCodeAt(state.pos + 1) === 0x24) return false;
+    if (state.pos > 0 && state.src.charCodeAt(state.pos - 1) === 0x5C) return false;
+    const opening = state.src.charCodeAt(state.pos + 1);
+    if (opening === 0x20 || opening === 0x09 || opening === 0x0A || Number.isNaN(opening)) return false;
+    for (let end = state.pos + 1; end < state.posMax; end += 1) {
+      const code = state.src.charCodeAt(end);
+      if (code === 0x0A) return false;
+      if (code !== 0x24) continue;
+      const before = state.src.charCodeAt(end - 1);
+      if (before === 0x5C || before === 0x20 || before === 0x09 || state.src.charCodeAt(end + 1) === 0x24) continue;
+      const content = state.src.slice(state.pos + 1, end);
+      if (!content.trim()) return false;
+      if (!silent) pushMath(state, content, false);
+      state.pos = end + 1;
+      return true;
+    }
+    return false;
+  });
   markdown.inline.ruler.after('emphasis', 'footnote_ref', (state, silent) => {
     if (!state.env?.footnotes || state.src.charCodeAt(state.pos) !== 0x5B) return false;
     const match = /^\[\^([\p{L}\p{N}_.-]+)\]/u.exec(state.src.slice(state.pos, Math.min(state.posMax, state.pos + 80)));
@@ -644,6 +716,29 @@
     return `<section class="footnotes"><ol>${items.join('')}</ol></section>`;
   }
 
+  function renderMath(root) {
+    if (!window.katex) return;
+    for (const node of [...root.querySelectorAll('.math-pending')]) {
+      const display = node.dataset.display === 'true';
+      const formula = node.textContent || '';
+      const target = document.createElement(display ? 'div' : 'span');
+      target.className = display ? 'math-display' : 'math-inline';
+      try {
+        // The formula is text. KaTeX may not add links or raw HTML from the note.
+        window.katex.render(formula, target, {
+          throwOnError: false,
+          displayMode: display,
+          trust: false,
+          strict: 'ignore',
+          maxExpand: 1000
+        });
+      } catch {
+        target.textContent = formula;
+      }
+      node.replaceWith(target);
+    }
+  }
+
   function renderDocument(data) {
     suspendScrollSave = true;
     documentData = data;
@@ -664,6 +759,7 @@
       RETURN_DOM_FRAGMENT: true
     });
     $('preview').replaceChildren(safe);
+    renderMath($('preview'));
     if (prepared.title && !$('preview').querySelector('h1')) {
       const heading = document.createElement('h1');
       heading.textContent = prepared.title;
@@ -1655,7 +1751,7 @@
     const root = mode === 'preview' ? $('preview') : $('sourceText');
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
-        return node.parentElement?.closest('script,style,mark,.code-bar,.alert-title')
+        return node.parentElement?.closest('script,style,mark,.code-bar,.alert-title,.katex,.math-pending')
           ? NodeFilter.FILTER_REJECT
           : NodeFilter.FILTER_ACCEPT;
       }

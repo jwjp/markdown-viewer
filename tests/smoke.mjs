@@ -173,6 +173,52 @@ Body text.
   assert.equal(listedText.includes('title:'), false);
   assert.equal(listedText.includes('alpha'), false);
   assert.match(listedText, /Body text/);
+  const math = [
+    '# Math',
+    '',
+    'Inline $E=mc^2$ and a price of $5 and $10.',
+    '',
+    '$$',
+    'a^2+b^2=c^2',
+    '$$',
+    '',
+    '\\(x+y\\)',
+    '',
+    '\\[',
+    'y=x',
+    '\\]',
+    '',
+    '$<script>window.hacked=true</script>$',
+    '',
+    '```',
+    '$E=mc^2$',
+    '```',
+    ''
+  ].join('\n');
+  await page.locator('#fileInput').setInputFiles({
+    name: 'math.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(math)
+  });
+  await page.locator('#preview h1', { hasText: 'Math' }).waitFor();
+  await page.locator('#preview .math-display .katex').first().waitFor();
+  assert.equal(await page.locator('#preview .math-inline .katex').count(), 3);
+  assert.equal(await page.locator('#preview .math-display .katex').count(), 2);
+  assert.match(await page.locator('#preview').innerText(), /\$5 and \$10/);
+  assert.match(await page.locator('#preview pre').innerText(), /\$E=mc\^2\$/);
+  assert.equal(await page.locator('#preview pre .katex').count(), 0);
+  assert.equal(await page.locator('#preview script').count(), 0);
+  assert.equal(await page.evaluate(() => window.hacked), undefined);
+  await page.locator('#searchInput').fill('mc');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('#preview .katex mark').count(), 0);
+  assert.equal(await page.locator('#preview pre mark').count(), 1);
+  assert.equal(await page.locator('#searchCount').textContent(), '1/1');
+  await page.locator('#sourceButton').click();
+  await page.locator('#searchInput').fill('mc');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('#searchCount').textContent(), '1/2');
+  await page.locator('#previewButton').click();
   assert.deepEqual(errors, []);
 
   const systemPage = await browser.newPage({ viewport: { width: 1280, height: 850 }, colorScheme: 'dark' });

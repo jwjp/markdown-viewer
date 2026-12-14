@@ -642,6 +642,10 @@ a {
   color: inherit;
   opacity: 0.8;
 }
+.math-display {
+  margin: 0.8em 0;
+  overflow-x: auto;
+}
 .file-link.depth-1,
 .folder-link.depth-1 { padding-left: 22px; }
 .file-link.depth-2,

@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
 
 mkdirSync('docs/vendor', { recursive: true });
 mkdirSync('docs/fonts', { recursive: true });
@@ -17,3 +17,12 @@ copyFileSync(`${fonts}/files/noto-serif-kr-latin-700-normal.woff2`, 'docs/fonts/
 copyFileSync(`${fonts}/files/noto-serif-kr-korean-400-normal.woff2`, 'docs/fonts/noto-serif-kr-korean-400.woff2');
 copyFileSync(`${fonts}/files/noto-serif-kr-korean-700-normal.woff2`, 'docs/fonts/noto-serif-kr-korean-700.woff2');
 copyFileSync(`${fonts}/LICENSE`, 'docs/fonts/LICENSE.noto-serif-kr.txt');
+
+const katex = 'node_modules/katex/dist';
+mkdirSync('docs/vendor/katex/fonts', { recursive: true });
+copyFileSync(`${katex}/katex.min.js`, 'docs/vendor/katex/katex.min.js');
+copyFileSync(`${katex}/katex.min.css`, 'docs/vendor/katex/katex.min.css');
+copyFileSync('node_modules/katex/LICENSE', 'docs/vendor/katex/LICENSE');
+for (const name of readdirSync(`${katex}/fonts`)) {
+  if (name.endsWith('.woff2')) copyFileSync(`${katex}/fonts/${name}`, `docs/vendor/katex/fonts/${name}`);
+}
