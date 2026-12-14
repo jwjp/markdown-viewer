@@ -19,6 +19,8 @@ const MAX_BACKLINKS: usize = 40;
 const MAX_HITS_PER_FILE: usize = 3;
 const MAX_SEARCH_CHARS: usize = 80_000;
 const MAX_SEARCH_PREFIX: u64 = 512 * 1024;
+const MAX_NOTE_TAGS: usize = 24;
+const MAX_TAG_CHARS: usize = 48;
 
 struct StartupFile(Option<PathBuf>);
 struct ReadyUpdate(std::sync::Mutex<Option<(Update, Vec<u8>)>>);
@@ -253,41 +255,51 @@ fn push_library_file(root: &Path, path: &Path, files: &mut Vec<LibraryFile>) {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
+    let meta = note_meta_at(path);
     files.push(LibraryFile {
         name,
         path: path.to_string_lossy().into_owned(),
         relative,
-        title: note_title_at(path),
+        title: meta.0,
+        tags: meta.1,
     });
 }
 
-fn note_title_at(path: &Path) -> String {
+fn note_meta_at(path: &Path) -> (String, Vec<String>) {
     let Ok(file) = fs::File::open(path) else {
-        return String::new();
+        return (String::new(), Vec::new());
     };
     let mut bytes = Vec::new();
     if file.take(16 * 1024).read_to_end(&mut bytes).is_err() {
-        return String::new();
+        return (String::new(), Vec::new());
     }
     let text = if bytes.len() == 16 * 1024 {
         decode_truncated(&bytes)
     } else {
         decode_text(&bytes).ok()
     };
-    text.map(|value| note_title(&value)).unwrap_or_default()
+    text.map(|value| note_meta(&value))
+        .unwrap_or_else(|| (String::new(), Vec::new()))
 }
 
-fn note_title(text: &str) -> String {
-    if let Some((block, body)) = valid_front_matter(text) {
-        if let Some(title) = front_matter_title(block) {
-            return clean_title(&title);
-        }
-        return first_heading(body).unwrap_or_default();
+struct NoteMatter {
+    title: Option<String>,
+    tags: Vec<String>,
+}
+
+fn note_meta(text: &str) -> (String, Vec<String>) {
+    if let Some((matter, body)) = valid_front_matter(text) {
+        let title = matter
+            .title
+            .map(|value| clean_title(&value))
+            .or_else(|| first_heading(body))
+            .unwrap_or_default();
+        return (title, matter.tags);
     }
-    first_heading(text).unwrap_or_default()
+    (first_heading(text).unwrap_or_default(), Vec::new())
 }
 
-fn valid_front_matter(text: &str) -> Option<(&str, &str)> {
+fn valid_front_matter(text: &str) -> Option<(NoteMatter, &str)> {
     let body = text
         .strip_prefix("---\r\n")
         .or_else(|| text.strip_prefix("---\n"))?;
@@ -296,8 +308,8 @@ fn valid_front_matter(text: &str) -> Option<(&str, &str)> {
         let content = line.trim_end_matches(['\r', '\n']);
         if content == "---" {
             let block = &body[..offset];
-            if front_matter_fields(block).is_some() {
-                return Some((block, &body[offset + line.len()..]));
+            if let Some(matter) = parse_front_matter(block) {
+                return Some((matter, &body[offset + line.len()..]));
             }
             return None;
         }
@@ -306,13 +318,25 @@ fn valid_front_matter(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn front_matter_fields(block: &str) -> Option<Vec<(String, String)>> {
-    let mut fields = Vec::new();
+/// Front matter is `key: value` lines. A YAML list is accepted only under an
+/// empty `tags:` or `tag:` key. Any other shape makes the block invalid.
+fn parse_front_matter(block: &str) -> Option<NoteMatter> {
+    let mut title = None;
+    let mut tags = Vec::new();
+    let mut seen = HashSet::new();
+    let mut list_open = false;
     for line in block.lines() {
         if line.trim().is_empty() {
             continue;
         }
-        let Some((key, value)) = line.split_once(':') else {
+        if list_open {
+            if let Some(item) = tag_list_item(line) {
+                add_tag(&mut tags, &mut seen, &item);
+                continue;
+            }
+            list_open = false;
+        }
+        let Some((key, raw)) = line.split_once(':') else {
             return None;
         };
         if key.is_empty()
@@ -322,16 +346,106 @@ fn front_matter_fields(block: &str) -> Option<Vec<(String, String)>> {
         {
             return None;
         }
-        fields.push((key.to_ascii_lowercase(), unquote(value.trim())));
+        let key = key.to_ascii_lowercase();
+        let raw = raw.trim();
+        if (key == "tags" || key == "tag") && raw.is_empty() {
+            list_open = true;
+            continue;
+        }
+        if key == "title" && title.is_none() {
+            let value = unquote(raw);
+            if !value.is_empty() {
+                title = Some(value);
+            }
+        }
+        if key == "tags" || key == "tag" {
+            for part in split_tag_value(raw) {
+                add_tag(&mut tags, &mut seen, &part);
+            }
+        }
     }
-    Some(fields)
+    Some(NoteMatter { title, tags })
 }
 
-fn front_matter_title(block: &str) -> Option<String> {
-    front_matter_fields(block)?
+fn tag_list_item(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let rest = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("-\t"))?;
+    Some(unquote(rest.trim()))
+}
+
+fn add_tag(tags: &mut Vec<String>, seen: &mut HashSet<String>, value: &str) {
+    if tags.len() >= MAX_NOTE_TAGS {
+        return;
+    }
+    let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() || collapsed.chars().count() > MAX_TAG_CHARS {
+        return;
+    }
+    if !seen.insert(collapsed.to_lowercase()) {
+        return;
+    }
+    tags.push(collapsed);
+}
+
+fn split_tag_value(value: &str) -> Vec<String> {
+    let trimmed = value.trim();
+    let (inner, bracketed) =
+        if trimmed.len() >= 2 && trimmed.starts_with('[') && trimmed.ends_with(']') {
+            (trimmed[1..trimmed.len() - 1].trim(), true)
+        } else {
+            (trimmed, false)
+        };
+    if !bracketed {
+        if let Some(body) = quoted_body(inner) {
+            return vec![body.to_string()];
+        }
+    }
+    split_commas(inner)
         .into_iter()
-        .find(|(key, value)| key == "title" && !value.is_empty())
-        .map(|(_, value)| value)
+        .map(|part| unquote(part.trim()))
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+fn quoted_body(value: &str) -> Option<&str> {
+    let quote = value.chars().next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    if value.chars().count() < 2 || !value.ends_with(quote) {
+        return None;
+    }
+    let inner = &value[quote.len_utf8()..value.len() - quote.len_utf8()];
+    if inner.contains(quote) {
+        return None;
+    }
+    Some(inner)
+}
+
+fn split_commas(value: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut quote: Option<char> = None;
+    for (index, ch) in value.char_indices() {
+        if let Some(open) = quote {
+            if ch == open {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            continue;
+        }
+        if ch == ',' {
+            parts.push(&value[start..index]);
+            start = index + ch.len_utf8();
+        }
+    }
+    parts.push(&value[start..]);
+    parts
 }
 
 fn unquote(value: &str) -> String {
@@ -827,6 +941,7 @@ struct LibraryFile {
     path: String,
     relative: String,
     title: String,
+    tags: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -1163,6 +1278,22 @@ mod tests {
         fs::write(dir.join("code.md"), "```\n# Hidden\n```\n\n# Real\n").unwrap();
         fs::write(dir.join("loose.md"), "---\nnot a field\n---\n\n# Kept\n").unwrap();
         fs::write(dir.join("empty.md"), "---\n---\n# After\n").unwrap();
+        fs::write(
+            dir.join("tagged.md"),
+            "---\ntitle: \"Plan\"\ntags: [work, home]\n---\n# Ignored\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("comma.md"),
+            "---\ntags: work, \"home office\"\n---\n# Tasks\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("listed.md"),
+            "---\ntag: \"one tag\"\ntags:\n  - alpha\n  - beta\n  - Alpha\n---\n",
+        )
+        .unwrap();
+        fs::write(dir.join("stray.md"), "---\n- stray\n---\n# Kept\n").unwrap();
 
         let listing = list_library(&dir).unwrap();
         let title = |name: &str| {
@@ -1174,13 +1305,32 @@ mod tests {
                 .title
                 .clone()
         };
+        let tags_of = |name: &str| {
+            listing
+                .files
+                .iter()
+                .find(|file| file.name == name)
+                .unwrap()
+                .tags
+                .clone()
+        };
         assert_eq!(title("dated.md"), "Team meeting");
+        assert!(tags_of("dated.md").is_empty());
         assert_eq!(title("heading.md"), "Hello");
         assert_eq!(title("setext.md"), "Setext title");
         assert_eq!(title("plain.md"), "");
         assert_eq!(title("code.md"), "Real");
         assert_eq!(title("loose.md"), "Kept");
+        assert!(tags_of("loose.md").is_empty());
         assert_eq!(title("empty.md"), "After");
+        assert_eq!(title("tagged.md"), "Plan");
+        assert_eq!(tags_of("tagged.md"), vec!["work", "home"]);
+        assert_eq!(title("comma.md"), "Tasks");
+        assert_eq!(tags_of("comma.md"), vec!["work", "home office"]);
+        assert_eq!(title("listed.md"), "");
+        assert_eq!(tags_of("listed.md"), vec!["one tag", "alpha", "beta"]);
+        assert_eq!(title("stray.md"), "Kept");
+        assert!(tags_of("stray.md").is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 }

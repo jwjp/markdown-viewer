@@ -38,7 +38,7 @@
       copyCode: 'Copy', copied: 'Copied', copyFailed: 'Could not copy the code.',
       recent: 'Recent files', returnToDocument: 'Return to document', emptyFolder: 'That folder has no Markdown files.',
       libraryTruncated: 'Showing the first 500 Markdown files.',
-      filterFiles: 'Filter files', searching: 'Searching…', noFileHits: 'No matches in this folder',
+      filterFiles: 'Filter files', filterTags: 'Filter by tag', searching: 'Searching…', noFileHits: 'No matches in this folder',
       missingNote: 'That note is not in this folder.', footnoteBack: 'Back to reference',
       backlinks: 'Linked from',
       previousMatch: 'Previous match', nextMatch: 'Next match',
@@ -63,7 +63,7 @@
       copyCode: '복사', copied: '복사함', copyFailed: '코드를 복사하지 못했습니다.',
       recent: '최근 파일', returnToDocument: '문서로 돌아가기', emptyFolder: '이 폴더에는 마크다운 파일이 없습니다.',
       libraryTruncated: '앞부분 500개의 마크다운 파일만 표시합니다.',
-      filterFiles: '파일 필터', searching: '검색 중…', noFileHits: '폴더에서 찾지 못했습니다',
+      filterFiles: '파일 필터', filterTags: '태그로 거르기', searching: '검색 중…', noFileHits: '폴더에서 찾지 못했습니다',
       missingNote: '이 폴더에서 노트를 찾지 못했습니다.', footnoteBack: '본문으로 돌아가기',
       backlinks: '연결된 노트',
       previousMatch: '이전 검색 결과', nextMatch: '다음 검색 결과',
@@ -95,6 +95,7 @@
   let historyIndex = -1;
   let libraryRoot = null;
   let libraryFiles = [];
+  let activeTag = '';
   let libraryTruncated = false;
   let webRoot = null;
   let objectUrls = [];
@@ -320,6 +321,7 @@
     document.querySelectorAll('[data-i18n-placeholder]').forEach((element) => { element.placeholder = t(element.dataset.i18nPlaceholder); });
     $('searchInput').setAttribute('aria-label', t('search'));
     $('fileFilter').setAttribute('aria-label', t('filterFiles'));
+    $('tagList').setAttribute('aria-label', t('filterTags'));
     if (folderHits) renderFileHits(folderHits);
     if (documentData) {
       buildOutline();
@@ -850,17 +852,98 @@
     return value;
   }
 
+  const MAX_NOTE_TAGS = 24;
+  const MAX_TAG_CHARS = 48;
+
+  function quotedBody(value) {
+    if (value.length < 2) return null;
+    const quote = value[0];
+    if ((quote !== '"' && quote !== "'") || !value.endsWith(quote)) return null;
+    const inner = value.slice(1, -1);
+    if (inner.includes(quote)) return null;
+    return inner;
+  }
+
+  function splitCommas(value) {
+    const parts = [];
+    let start = 0;
+    let quote = '';
+    for (let index = 0; index < value.length; index += 1) {
+      const ch = value[index];
+      if (quote) {
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === ',') {
+        parts.push(value.slice(start, index));
+        start = index + 1;
+      }
+    }
+    parts.push(value.slice(start));
+    return parts;
+  }
+
+  function splitTagValue(value) {
+    const trimmed = value.trim();
+    let inner = trimmed;
+    let bracketed = false;
+    if (trimmed.length >= 2 && trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      inner = trimmed.slice(1, -1).trim();
+      bracketed = true;
+    }
+    if (!bracketed) {
+      const body = quotedBody(inner);
+      if (body !== null) return body ? [body] : [];
+    }
+    return splitCommas(inner).map((part) => unquoteTitle(part.trim())).filter(Boolean);
+  }
+
+  function addTag(tags, seen, value) {
+    if (tags.length >= MAX_NOTE_TAGS) return;
+    const collapsed = value.trim().replace(/\s+/g, ' ');
+    if (!collapsed || [...collapsed].length > MAX_TAG_CHARS) return;
+    const key = collapsed.toLocaleLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    tags.push(collapsed);
+  }
+
   function validFrontMatter(text) {
     const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
     if (!match) return null;
     const fields = [];
+    const tags = [];
+    const seen = new Set();
+    let listOpen = false;
     for (const line of match[1].split(/\r?\n/)) {
       if (!line.trim()) continue;
+      if (listOpen) {
+        const item = /^\s*-\s+([\s\S]*)$/.exec(line);
+        if (item) {
+          addTag(tags, seen, unquoteTitle(item[1].trim()));
+          continue;
+        }
+        listOpen = false;
+      }
       const field = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
       if (!field) return null;
-      fields.push([field[1].toLowerCase(), unquoteTitle(field[2].trim())]);
+      const key = field[1].toLowerCase();
+      const raw = field[2].trim();
+      if ((key === 'tags' || key === 'tag') && !raw) {
+        listOpen = true;
+        fields.push([key, '']);
+        continue;
+      }
+      if (key === 'tags' || key === 'tag') {
+        for (const part of splitTagValue(raw)) addTag(tags, seen, part);
+      }
+      fields.push([key, unquoteTitle(raw)]);
     }
-    return { fields, body: text.slice(match[0].length) };
+    return { fields, body: text.slice(match[0].length), tags };
   }
 
   function setextHeading(line, underline) {
@@ -900,14 +983,13 @@
     return '';
   }
 
-  function noteTitle(text) {
+  function noteMeta(text) {
     const matter = validFrontMatter(text);
     if (matter) {
       const title = matter.fields.find(([key, value]) => key === 'title' && value)?.[1];
-      if (title) return cleanTitle(title);
-      return firstHeading(matter.body);
+      return { title: title ? cleanTitle(title) : firstHeading(matter.body), tags: matter.tags };
     }
-    return firstHeading(text);
+    return { title: firstHeading(text), tags: [] };
   }
 
   function fileLabel(file) {
@@ -933,32 +1015,76 @@
     button.dataset.name = name;
     if ((file.title || '').trim()) button.dataset.title = file.title.trim();
     else delete button.dataset.title;
+    if (file.tags?.length) button.dataset.tags = file.tags.join('\n');
+    else delete button.dataset.tags;
   }
 
   function syncOpenTitle(data) {
-    const title = noteTitle(data?.text || '');
+    const meta = noteMeta(data?.text || '');
     const path = data?.path || '';
     const relative = data?.webRelative || '';
     const file = libraryFiles.find((item) => (path && item.path === path) || (relative && item.relative === relative));
-    if (!file || (file.title || '') === title) return;
-    file.title = title;
+    if (!file) return;
+    const sameTitle = (file.title || '') === meta.title;
+    const sameTags = (file.tags || []).join('\n') === meta.tags.join('\n');
+    if (sameTitle && sameTags) return;
+    file.title = meta.title;
+    file.tags = meta.tags;
     const button = [...$('fileList').querySelectorAll('.file-link')].find((item) => (path && item.dataset.path === path) || (relative && item.dataset.relative === relative));
-    if (!button) return;
-    fillFileButton(button, file);
-    if (path) button.dataset.path = path;
-    if (relative) button.dataset.relative = relative;
-    button.classList.add('active');
+    if (button) {
+      fillFileButton(button, file);
+      if (path) button.dataset.path = path;
+      if (relative) button.dataset.relative = relative;
+      button.classList.add('active');
+    }
+    renderTagList();
+    applyFileFilter();
   }
 
-  async function noteTitleFromHandle(handle) {
+  async function noteMetaFromHandle(handle) {
     try {
       const blob = await handle.getFile();
-      if (blob.size > 10 * 1024 * 1024) return '';
+      if (blob.size > 10 * 1024 * 1024) return { title: '', tags: [] };
       const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 16 * 1024)).arrayBuffer());
       const text = decodeSearchBytes(bytes);
-      return text ? noteTitle(text) : '';
+      return text ? noteMeta(text) : { title: '', tags: [] };
     } catch {
-      return '';
+      return { title: '', tags: [] };
+    }
+  }
+
+  function renderTagList() {
+    const row = $('tagList');
+    const seen = new Map();
+    for (const file of libraryFiles) {
+      for (const tag of file.tags || []) {
+        const key = tag.toLocaleLowerCase();
+        if (!seen.has(key)) seen.set(key, tag);
+      }
+    }
+    if (activeTag && !seen.has(activeTag.toLocaleLowerCase())) activeTag = '';
+    row.replaceChildren();
+    row.setAttribute('aria-label', t('filterTags'));
+    if (!seen.size) {
+      row.hidden = true;
+      return;
+    }
+    row.hidden = false;
+    const chips = [...seen.entries()].sort((left, right) => left[0].localeCompare(right[0]));
+    for (const [key, label] of chips) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tag-chip';
+      button.textContent = label;
+      const pressed = activeTag.toLocaleLowerCase() === key;
+      button.classList.toggle('selected', pressed);
+      button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      button.addEventListener('click', () => {
+        activeTag = pressed ? '' : label;
+        renderTagList();
+        applyFileFilter();
+      });
+      row.append(button);
     }
   }
 
@@ -984,6 +1110,7 @@
       list.append(button);
     }
     markCurrentFile();
+    renderTagList();
     applyFileFilter();
     updateSidebar();
   }
@@ -998,6 +1125,7 @@
   }
 
   function applyLibrary(listing) {
+    activeTag = '';
     libraryRoot = listing?.root || null;
     libraryTruncated = Boolean(listing?.truncated);
     libraryFiles = listing?.files || [];
@@ -1308,11 +1436,15 @@
 
   function applyFileFilter() {
     const query = $('fileFilter').value.trim().toLocaleLowerCase();
+    const tag = activeTag.toLocaleLowerCase();
     for (const button of $('fileList').querySelectorAll('.file-link')) {
       const name = (button.dataset.name || '').toLocaleLowerCase();
       const title = (button.dataset.title || button.textContent).toLocaleLowerCase();
       const relative = (button.dataset.relative || '').toLocaleLowerCase();
-      button.hidden = Boolean(query) && !title.includes(query) && !name.includes(query) && !relative.includes(query);
+      const tags = (button.dataset.tags || '').split('\n').filter(Boolean).map((item) => item.toLocaleLowerCase());
+      const textMatch = !query || title.includes(query) || name.includes(query) || relative.includes(query) || tags.some((item) => item.includes(query));
+      const tagMatch = !tag || tags.includes(tag);
+      button.hidden = !textMatch || !tagMatch;
     }
   }
 
@@ -1517,8 +1649,8 @@
       const lower = name.toLowerCase();
       if (name.startsWith('.') || lower === 'node_modules' || lower === 'target' || lower === 'dist') continue;
       if (handle.kind === 'file' && /\.(md|markdown)$/i.test(name)) {
-        const title = await noteTitleFromHandle(handle);
-        files.push({ name, relative: `${prefix}${name}`, handle, parent: dir, title });
+        const meta = await noteMetaFromHandle(handle);
+        files.push({ name, relative: `${prefix}${name}`, handle, parent: dir, title: meta.title, tags: meta.tags });
       } else if (handle.kind === 'directory') {
         await collectMarkdown(handle, `${prefix}${name}/`, depth + 1, files);
       }

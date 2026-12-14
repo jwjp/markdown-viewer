@@ -186,6 +186,67 @@ See the note[^1] and [[Other note]].
   await updatePage.locator('#updateInstallButton').click();
   assert.deepEqual(await updatePage.evaluate(() => window.updateCalls), ['startup_open', 'prepare_update', 'install_update']);
   assert.equal(await updatePage.locator('#updateMessage').textContent(), '업데이트를 설치하는 중…');
+
+  const tagPage = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  await tagPage.addInitScript(() => {
+    localStorage.removeItem('markdown-viewer-theme');
+    localStorage.removeItem('markdown-viewer-font-size');
+    localStorage.removeItem('markdown-viewer-measure');
+    localStorage.removeItem('markdown-viewer-recent');
+    localStorage.removeItem('markdown-viewer-scrolls');
+    localStorage.removeItem('markdown-viewer-folder');
+    window.__TAURI__ = {
+      core: {
+        invoke: async (command) => {
+          if (command === 'startup_open') {
+            return {
+              kind: 'directory',
+              library: {
+                root: 'C:\\notes',
+                truncated: false,
+                files: [
+                  { name: 'readme.md', path: 'C:\\notes\\readme.md', relative: 'readme.md', title: 'Welcome', tags: ['work', 'home'] },
+                  { name: 'plan.md', path: 'C:\\notes\\plan.md', relative: 'plan.md', title: 'Plan', tags: ['work'] },
+                  { name: 'house.md', path: 'C:\\notes\\house.md', relative: 'house.md', title: 'House', tags: ['home'] }
+                ]
+              },
+              document: {
+                name: 'readme.md',
+                path: 'C:\\notes\\readme.md',
+                text: '---\ntitle: Welcome\ntags: [work, home]\n---\n\n# Welcome\n'
+              }
+            };
+          }
+          if (command === 'prepare_update') return null;
+          if (command === 'backlinks') return [];
+          throw new Error(`Unexpected command: ${command}`);
+        }
+      }
+    };
+  });
+  const tagErrors = [];
+  tagPage.on('pageerror', (error) => tagErrors.push(error.message));
+  await tagPage.goto(pathToFileURL(resolve('docs/index.html')).href);
+  await tagPage.locator('#tagList .tag-chip').first().waitFor();
+  assert.deepEqual(await tagPage.locator('#tagList .tag-chip').allTextContents(), ['home', 'work']);
+  const visibleNames = () => tagPage.locator('#fileList .file-link:visible').evaluateAll((buttons) => buttons.map((button) => button.dataset.name));
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md']);
+  await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).click();
+  assert.equal(await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md']);
+  await tagPage.locator('#fileFilter').fill('plan');
+  assert.deepEqual(await visibleNames(), ['plan.md']);
+  await tagPage.locator('#fileFilter').fill('');
+  await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).click();
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md']);
+  await tagPage.locator('#fileFilter').fill('home');
+  assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
+  await tagPage.locator('#fileFilter').fill('');
+  assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), 'Filter by tag');
+  await tagPage.locator('#languageSelect').selectOption('ko');
+  assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), '태그로 거르기');
+  assert.deepEqual(tagErrors, []);
+  await tagPage.close();
   console.log('Browser smoke test passed.');
 } finally {
   await browser.close();
