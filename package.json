@@ -16,7 +16,7 @@
     "@fontsource/noto-serif-kr": "5.2.8",
     "@highlightjs/cdn-assets": "11.11.1",
     "@tauri-apps/cli": "2.11.5",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.1",
     "katex": "0.16.25",
     "markdown-it": "14.3.3",
     "playwright-core": "1.63.0"
