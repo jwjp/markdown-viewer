@@ -95,6 +95,7 @@
   let historyIndex = -1;
   let libraryRoot = null;
   let libraryFiles = [];
+  let collapsedFolders = new Set();
   let activeTag = '';
   let libraryTruncated = false;
   let webRoot = null;
@@ -946,18 +947,68 @@
     }
   }
 
+  function folderDepth(path) {
+    return Math.min(3, path.split('/').length - 1);
+  }
+
+  function ancestorFolders(relative) {
+    const parts = String(relative || '').replace(/\\/g, '/').split('/');
+    parts.pop();
+    const folders = [];
+    let path = '';
+    for (const part of parts) {
+      path = path ? `${path}/${part}` : part;
+      folders.push(path);
+    }
+    return folders;
+  }
+
+  function parentFolders(folderPath) {
+    const parts = String(folderPath || '').split('/');
+    parts.pop();
+    const parents = [];
+    let path = '';
+    for (const part of parts) {
+      path = path ? `${path}/${part}` : part;
+      parents.push(path);
+    }
+    return parents;
+  }
+
   function renderLibrary() {
     const list = $('fileList');
     list.replaceChildren();
+    const seenFolders = new Set();
     for (const file of libraryFiles) {
+      const relative = String(file.relative || '').replace(/\\/g, '/');
+      for (const folderPath of ancestorFolders(relative)) {
+        if (seenFolders.has(folderPath)) continue;
+        seenFolders.add(folderPath);
+        const folder = document.createElement('button');
+        folder.type = 'button';
+        folder.className = 'folder-link';
+        const depth = folderDepth(folderPath);
+        if (depth) folder.classList.add(`depth-${depth}`);
+        folder.dataset.folder = folderPath;
+        const name = document.createElement('span');
+        name.className = 'folder-name';
+        name.textContent = folderPath.split('/').pop();
+        folder.append(name);
+        folder.addEventListener('click', () => {
+          if (collapsedFolders.has(folderPath)) collapsedFolders.delete(folderPath);
+          else collapsedFolders.add(folderPath);
+          applyFileFilter();
+        });
+        list.append(folder);
+      }
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'file-link';
-      const depth = Math.min(3, file.relative.split('/').length - 1);
+      const depth = folderDepth(relative);
       if (depth) button.classList.add(`depth-${depth}`);
       fillFileButton(button, file);
       if (file.path) button.dataset.path = file.path;
-      if (file.relative) button.dataset.relative = file.relative;
+      if (relative) button.dataset.relative = relative;
       button.addEventListener('click', () => {
         if (matchMedia('(max-width: 800px)').matches) {
           sidebarOpen = false;
@@ -984,6 +1035,7 @@
 
   function applyLibrary(listing) {
     activeTag = '';
+    collapsedFolders = new Set();
     libraryRoot = listing?.root || null;
     libraryTruncated = Boolean(listing?.truncated);
     libraryFiles = listing?.files || [];
@@ -1205,6 +1257,8 @@
   function applyFileFilter() {
     const query = $('fileFilter').value.trim().toLocaleLowerCase();
     const tag = activeTag.toLocaleLowerCase();
+    const filtering = Boolean(query || tag);
+    const matchedFolders = new Set();
     for (const button of $('fileList').querySelectorAll('.file-link')) {
       const name = (button.dataset.name || '').toLocaleLowerCase();
       const title = (button.dataset.title || button.textContent).toLocaleLowerCase();
@@ -1212,7 +1266,19 @@
       const tags = (button.dataset.tags || '').split('\n').filter(Boolean).map((item) => item.toLocaleLowerCase());
       const textMatch = !query || title.includes(query) || name.includes(query) || relative.includes(query) || tags.some((item) => item.includes(query));
       const tagMatch = !tag || tags.includes(tag);
-      button.hidden = !textMatch || !tagMatch;
+      const folders = ancestorFolders(button.dataset.relative || '');
+      const collapsed = !filtering && folders.some((path) => collapsedFolders.has(path));
+      const matches = textMatch && tagMatch;
+      button.hidden = !matches || collapsed;
+      if (matches) folders.forEach((path) => matchedFolders.add(path));
+    }
+    for (const folder of $('fileList').querySelectorAll('.folder-link')) {
+      const path = folder.dataset.folder || '';
+      const hiddenByParent = !filtering && parentFolders(path).some((item) => collapsedFolders.has(item));
+      folder.hidden = !matchedFolders.has(path) || hiddenByParent;
+      const expanded = filtering || !collapsedFolders.has(path);
+      folder.classList.toggle('collapsed', !expanded);
+      folder.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     }
   }
 

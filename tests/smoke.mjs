@@ -227,7 +227,9 @@ Body text.
                 files: [
                   { name: 'readme.md', path: 'C:\\notes\\readme.md', relative: 'readme.md', title: 'Welcome', tags: ['work', 'home'] },
                   { name: 'plan.md', path: 'C:\\notes\\plan.md', relative: 'plan.md', title: 'Plan', tags: ['work'] },
-                  { name: 'house.md', path: 'C:\\notes\\house.md', relative: 'house.md', title: 'House', tags: ['home'] }
+                  { name: 'house.md', path: 'C:\\notes\\house.md', relative: 'house.md', title: 'House', tags: ['home'] },
+                  { name: 'deep.md', path: 'C:\\notes\\notes\\deep.md', relative: 'notes/deep.md', title: 'Deep', tags: [] },
+                  { name: 'leaf.md', path: 'C:\\notes\\notes\\sub\\leaf.md', relative: 'notes/sub/leaf.md', title: 'Leaf', tags: [] }
                 ]
               },
               document: {
@@ -252,7 +254,7 @@ Body text.
   await tagPage.locator('#tagList .tag-chip').first().waitFor();
   assert.deepEqual(await tagPage.locator('#tagList .tag-chip').allTextContents(), ['home', 'work']);
   const visibleNames = () => tagPage.locator('#fileList .file-link:visible').evaluateAll((buttons) => buttons.map((button) => button.dataset.name));
-  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md']);
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'deep.md', 'leaf.md']);
   await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).click();
   assert.equal(await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md']);
@@ -260,7 +262,7 @@ Body text.
   assert.deepEqual(await visibleNames(), ['plan.md']);
   await tagPage.locator('#fileFilter').fill('');
   await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).click();
-  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md']);
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'deep.md', 'leaf.md']);
   await tagPage.locator('#fileFilter').fill('home');
   assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
   await tagPage.locator('#fileFilter').fill('');
@@ -269,8 +271,29 @@ Body text.
   assert.equal(await tagPage.locator('#tagList .tag-chip', { hasText: /^home$/ }).getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
   await tagPage.locator('#documentFooter .tag-chip', { hasText: /^home$/ }).click();
-  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md']);
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'deep.md', 'leaf.md']);
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), 'Filter by tag');
+  const notesFolder = tagPage.locator('#fileList .folder-link', { hasText: /^notes$/ });
+  const subFolder = tagPage.locator('#fileList .folder-link', { hasText: /^sub$/ });
+  assert.equal(await notesFolder.locator('.folder-name').textContent(), 'notes');
+  assert.equal(await subFolder.locator('.folder-name').textContent(), 'sub');
+  await notesFolder.click();
+  assert.equal(await notesFolder.getAttribute('aria-expanded'), 'false');
+  assert.equal(await tagPage.locator('#fileList .file-link[data-name="deep.md"]').isHidden(), true);
+  assert.equal(await tagPage.locator('#fileList .file-link[data-name="leaf.md"]').isHidden(), true);
+  assert.equal(await subFolder.isHidden(), true);
+  await notesFolder.click();
+  assert.equal(await tagPage.locator('#fileList .file-link[data-name="deep.md"]').isHidden(), false);
+  await subFolder.click();
+  assert.equal(await tagPage.locator('#fileList .file-link[data-name="leaf.md"]').isHidden(), true);
+  assert.equal(await tagPage.locator('#fileList .file-link[data-name="deep.md"]').isHidden(), false);
+  await tagPage.locator('#fileFilter').fill('leaf');
+  assert.equal(await tagPage.locator('#fileList .file-link[data-name="leaf.md"]').isHidden(), false);
+  assert.equal(await subFolder.isHidden(), false);
+  await tagPage.locator('#fileFilter').fill('');
+  assert.equal(await tagPage.locator('#fileList .file-link[data-name="leaf.md"]').isHidden(), true);
+  await subFolder.click();
+  assert.equal(await tagPage.locator('#fileList .file-link[data-name="leaf.md"]').isHidden(), false);
   await tagPage.locator('#backlinkList .file-title').waitFor();
   assert.equal(await tagPage.locator('#backlinkList .file-title').textContent(), 'Plan');
   assert.equal(await tagPage.locator('#backlinkList .file-path').textContent(), 'plan.md');

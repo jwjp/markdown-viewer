@@ -594,7 +594,8 @@ a {
 .outline a.level-6 {
   padding-left: 44px;
 }
-.file-link {
+.file-link,
+.folder-link {
   display: block;
   width: 100%;
   overflow: hidden;
@@ -609,8 +610,19 @@ a {
   padding: 6px 10px;
   border-radius: 6px;
 }
+.folder-link {
+  color: var(--text);
+  font-weight: 600;
+}
+.folder-link::before {
+  content: "▾ ";
+}
+.folder-link.collapsed::before {
+  content: "▸ ";
+}
 .file-link:hover,
-.file-link.active {
+.file-link.active,
+.folder-link:hover {
   background: #e8eefb;
   color: var(--blue);
 }
@@ -630,9 +642,12 @@ a {
   color: inherit;
   opacity: 0.8;
 }
-.file-link.depth-1 { padding-left: 22px; }
-.file-link.depth-2 { padding-left: 34px; }
-.file-link.depth-3 { padding-left: 44px; }
+.file-link.depth-1,
+.folder-link.depth-1 { padding-left: 22px; }
+.file-link.depth-2,
+.folder-link.depth-2 { padding-left: 34px; }
+.file-link.depth-3,
+.folder-link.depth-3 { padding-left: 44px; }
 .document-scroller {
   flex: 1;
   min-width: 0;
@@ -972,6 +987,7 @@ html[data-theme="dark"] .outline a:hover,
 html[data-theme="dark"] .outline a.active,
 html[data-theme="dark"] .file-link:hover,
 html[data-theme="dark"] .file-link.active,
+html[data-theme="dark"] .folder-link:hover,
 html[data-theme="dark"] .file-hit:hover,
 html[data-theme="dark"] .tag-chip:hover,
 html[data-theme="dark"] .tag-chip.selected {
