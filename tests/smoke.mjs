@@ -242,6 +242,12 @@ See the note[^1] and [[Other note]].
   await tagPage.locator('#fileFilter').fill('home');
   assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
   await tagPage.locator('#fileFilter').fill('');
+  assert.deepEqual(await tagPage.locator('#documentFooter .tag-chip').allTextContents(), ['work', 'home']);
+  await tagPage.locator('#documentFooter .tag-chip', { hasText: /^home$/ }).click();
+  assert.equal(await tagPage.locator('#tagList .tag-chip', { hasText: /^home$/ }).getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
+  await tagPage.locator('#documentFooter .tag-chip', { hasText: /^home$/ }).click();
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md']);
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), 'Filter by tag');
   await tagPage.locator('#languageSelect').selectOption('ko');
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), '태그로 거르기');

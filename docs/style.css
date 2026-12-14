@@ -897,10 +897,19 @@ a {
   background: transparent;
 }
 .document-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   border-top: 1px solid var(--line);
   padding: 17px 0 28px;
   color: var(--muted);
   font-size: 12px;
+}
+.footer-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 mark.search-hit {
   background: #ffe38c;

@@ -432,11 +432,38 @@
     if (!held) requestAnimationFrame(() => { suspendScrollSave = false; });
   }
 
+  function currentLibraryFile() {
+    const path = documentData?.path || '';
+    const relative = documentData?.webRelative || '';
+    return libraryFiles.find((item) => (path && item.path === path) || (relative && item.relative === relative)) || null;
+  }
+
   function updateFooter() {
     if (!documentData) return;
+    const footer = $('documentFooter');
+    footer.replaceChildren();
+    const counts = document.createElement('span');
     const lineCount = documentData.text.split(/\r\n|\r|\n/).length;
     const wordCount = documentData.text.trim() ? documentData.text.trim().split(/\s+/u).length : 0;
-    $('documentFooter').textContent = `${lineCount.toLocaleString()} ${t('lines')} · ${wordCount.toLocaleString()} ${t('words')}`;
+    counts.textContent = `${lineCount.toLocaleString()} ${t('lines')} · ${wordCount.toLocaleString()} ${t('words')}`;
+    footer.append(counts);
+    const tags = currentLibraryFile()?.tags || [];
+    if (!tags.length) return;
+    const list = document.createElement('span');
+    list.className = 'footer-tags';
+    list.setAttribute('aria-label', t('filterTags'));
+    for (const tag of tags) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tag-chip';
+      button.textContent = tag;
+      const pressed = activeTag.toLocaleLowerCase() === tag.toLocaleLowerCase();
+      button.classList.toggle('selected', pressed);
+      button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      button.addEventListener('click', () => setActiveTag(tag));
+      list.append(button);
+    }
+    footer.append(list);
   }
 
   function slugify(value) {
@@ -1039,6 +1066,7 @@
     }
     renderTagList();
     applyFileFilter();
+    updateFooter();
   }
 
   async function noteMetaFromHandle(handle) {
@@ -1051,6 +1079,13 @@
     } catch {
       return { title: '', tags: [] };
     }
+  }
+
+  function setActiveTag(label) {
+    activeTag = activeTag.toLocaleLowerCase() === label.toLocaleLowerCase() ? '' : label;
+    renderTagList();
+    applyFileFilter();
+    updateFooter();
   }
 
   function renderTagList() {
@@ -1079,11 +1114,7 @@
       const pressed = activeTag.toLocaleLowerCase() === key;
       button.classList.toggle('selected', pressed);
       button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
-      button.addEventListener('click', () => {
-        activeTag = pressed ? '' : label;
-        renderTagList();
-        applyFileFilter();
-      });
+      button.addEventListener('click', () => setActiveTag(label));
       row.append(button);
     }
   }
