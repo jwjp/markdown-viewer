@@ -108,8 +108,11 @@ title: Front title
 
 See the note[^1] and [[Other note]].
 
+![[photo.png|Diagram]]
+
 \`\`\`
 [^1]: inside code
+![[secret.png]]
 \`\`\`
 
 [^1]: The footnote text.
@@ -127,8 +130,16 @@ See the note[^1] and [[Other note]].
   assert.equal(await page.locator('#preview .footnotes li').count(), 1);
   assert.match(await page.locator('#preview .footnotes').innerText(), /The footnote text/);
   assert.equal(await page.locator('#preview .footnotes .footnote-back').getAttribute('aria-label'), '본문으로 돌아가기');
+  assert.equal(await page.locator('#preview a.wiki-link').count(), 1);
   assert.equal(await page.locator('#preview a.wiki-link').getAttribute('data-wiki'), 'Other note');
   assert.equal(await page.locator('#preview a.wiki-missing').count(), 0);
+  await page.waitForFunction(() => {
+    const preview = document.querySelector('#preview');
+    const image = preview.querySelector('img[data-local-src="photo.png"]');
+    const shown = image ? image.alt === 'Diagram' : preview.textContent.includes('Diagram');
+    const leaked = preview.querySelector('img[data-local-src="secret.png"], a[data-wiki="secret.png"]');
+    return shown && !leaked;
+  });
   assert.equal(await page.locator('#backlinksPanel').isHidden(), true);
   assert.match(await page.locator('#preview .code-block').innerText(), /inside code/);
   const outsideNotes = await page.locator('#preview').evaluate((element) => {

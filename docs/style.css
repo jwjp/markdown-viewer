@@ -588,6 +588,22 @@ a {
   background: #e8eefb;
   color: var(--blue);
 }
+.file-title,
+.file-path {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-path {
+  color: var(--muted);
+  font-size: 11px;
+}
+.file-link:hover .file-path,
+.file-link.active .file-path {
+  color: inherit;
+  opacity: 0.8;
+}
 .file-link.depth-1 { padding-left: 22px; }
 .file-link.depth-2 { padding-left: 34px; }
 .file-link.depth-3 { padding-left: 44px; }

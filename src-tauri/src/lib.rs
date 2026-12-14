@@ -248,15 +248,189 @@ fn push_library_file(root: &Path, path: &Path, files: &mut Vec<LibraryFile>) {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/");
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     files.push(LibraryFile {
-        name: path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
+        name,
         path: path.to_string_lossy().into_owned(),
         relative,
+        title: note_title_at(path),
     });
+}
+
+fn note_title_at(path: &Path) -> String {
+    let Ok(file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let mut bytes = Vec::new();
+    if file.take(16 * 1024).read_to_end(&mut bytes).is_err() {
+        return String::new();
+    }
+    let text = if bytes.len() == 16 * 1024 {
+        decode_truncated(&bytes)
+    } else {
+        decode_text(&bytes).ok()
+    };
+    text.map(|value| note_title(&value)).unwrap_or_default()
+}
+
+fn note_title(text: &str) -> String {
+    if let Some((block, body)) = valid_front_matter(text) {
+        if let Some(title) = front_matter_title(block) {
+            return clean_title(&title);
+        }
+        return first_heading(body).unwrap_or_default();
+    }
+    first_heading(text).unwrap_or_default()
+}
+
+fn valid_front_matter(text: &str) -> Option<(&str, &str)> {
+    let body = text
+        .strip_prefix("---\r\n")
+        .or_else(|| text.strip_prefix("---\n"))?;
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        if content == "---" {
+            let block = &body[..offset];
+            if front_matter_fields(block).is_some() {
+                return Some((block, &body[offset + line.len()..]));
+            }
+            return None;
+        }
+        offset += line.len();
+    }
+    None
+}
+
+fn front_matter_fields(block: &str) -> Option<Vec<(String, String)>> {
+    let mut fields = Vec::new();
+    for line in block.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            return None;
+        };
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+        {
+            return None;
+        }
+        fields.push((key.to_ascii_lowercase(), unquote(value.trim())));
+    }
+    Some(fields)
+}
+
+fn front_matter_title(block: &str) -> Option<String> {
+    front_matter_fields(block)?
+        .into_iter()
+        .find(|(key, value)| key == "title" && !value.is_empty())
+        .map(|(_, value)| value)
+}
+
+fn unquote(value: &str) -> String {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 2 {
+        let quote = bytes[0];
+        if (quote == b'"' || quote == b'\'') && bytes[bytes.len() - 1] == quote {
+            return value[1..value.len() - 1].to_string();
+        }
+    }
+    value.to_string()
+}
+
+fn clean_title(value: &str) -> String {
+    let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= 120 {
+        return collapsed;
+    }
+    let mut owned = collapsed.chars().take(119).collect::<String>();
+    owned.push('…');
+    owned
+}
+
+fn first_heading(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut fence: Option<(char, usize)> = None;
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        if let Some((marker, length)) = fence_marker(line) {
+            let rest = line.trim_start_matches(' ');
+            let tail: String = rest.chars().skip(length).collect();
+            match fence {
+                None => fence = Some((marker, length)),
+                Some((open, open_length))
+                    if open == marker && length >= open_length && tail.trim().is_empty() =>
+                {
+                    fence = None;
+                }
+                _ => {}
+            }
+            index += 1;
+            continue;
+        }
+        if fence.is_none() {
+            if let Some(heading) = atx_heading(line) {
+                return Some(heading);
+            }
+            if index + 1 < lines.len() {
+                if let Some(heading) = setext_heading(line, lines[index + 1]) {
+                    return Some(heading);
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn atx_heading(line: &str) -> Option<String> {
+    let rest = line.trim_start_matches(' ');
+    if line.len() - rest.len() > 3 || !rest.starts_with('#') {
+        return None;
+    }
+    let hashes = rest.chars().take_while(|ch| *ch == '#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let after = rest.chars().nth(hashes)?;
+    if after != ' ' && after != '\t' {
+        return None;
+    }
+    let mut heading = rest[hashes..].trim();
+    heading = heading.trim_end_matches('#').trim();
+    if heading.is_empty() {
+        return None;
+    }
+    Some(clean_title(heading))
+}
+
+fn setext_heading(line: &str, underline: &str) -> Option<String> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let text = line.trim();
+    if indent >= 4 || text.is_empty() {
+        return None;
+    }
+    let first = text.chars().next()?;
+    if matches!(first, '#' | '>' | '-' | '*' | '+' | '`' | '|') {
+        return None;
+    }
+    let marks = underline.trim();
+    let mark_indent = underline.len() - underline.trim_start_matches(' ').len();
+    if mark_indent > 3 || marks.is_empty() {
+        return None;
+    }
+    if marks.chars().all(|ch| ch == '=') {
+        return Some(clean_title(text));
+    }
+    None
 }
 
 fn read_search_text(path: &Path) -> Option<String> {
@@ -652,6 +826,7 @@ struct LibraryFile {
     name: String,
     path: String,
     relative: String,
+    title: String,
 }
 
 #[derive(serde::Serialize)]
@@ -971,6 +1146,41 @@ mod tests {
         assert!(backlinks_for(&dir, &dir.join("code.md"))
             .unwrap()
             .is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn library_titles_come_from_front_matter_or_the_first_heading() {
+        let dir = scratch_dir();
+        fs::write(
+            dir.join("dated.md"),
+            "---\ntitle: \"Team meeting\"\n---\n\n# Ignored\n",
+        )
+        .unwrap();
+        fs::write(dir.join("heading.md"), "Intro\n\n# Hello\n").unwrap();
+        fs::write(dir.join("setext.md"), "Setext title\n===\n").unwrap();
+        fs::write(dir.join("plain.md"), "no heading\n").unwrap();
+        fs::write(dir.join("code.md"), "```\n# Hidden\n```\n\n# Real\n").unwrap();
+        fs::write(dir.join("loose.md"), "---\nnot a field\n---\n\n# Kept\n").unwrap();
+        fs::write(dir.join("empty.md"), "---\n---\n# After\n").unwrap();
+
+        let listing = list_library(&dir).unwrap();
+        let title = |name: &str| {
+            listing
+                .files
+                .iter()
+                .find(|file| file.name == name)
+                .unwrap()
+                .title
+                .clone()
+        };
+        assert_eq!(title("dated.md"), "Team meeting");
+        assert_eq!(title("heading.md"), "Hello");
+        assert_eq!(title("setext.md"), "Setext title");
+        assert_eq!(title("plain.md"), "");
+        assert_eq!(title("code.md"), "Real");
+        assert_eq!(title("loose.md"), "Kept");
+        assert_eq!(title("empty.md"), "After");
         let _ = fs::remove_dir_all(dir);
     }
 }

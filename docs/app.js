@@ -219,6 +219,36 @@
     state.pos = end + 2;
     return true;
   });
+  markdown.inline.ruler.before('wiki_link', 'wiki_image', (state, silent) => {
+    const max = state.posMax;
+    if (state.src.charCodeAt(state.pos) !== 0x21) return false;
+    if (state.pos + 2 >= max || state.src.charCodeAt(state.pos + 1) !== 0x5B || state.src.charCodeAt(state.pos + 2) !== 0x5B) return false;
+    let end = state.pos + 3;
+    while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
+      if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
+      end += 1;
+    }
+    if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
+    const raw = state.src.slice(state.pos + 3, end);
+    const pipe = raw.indexOf('|');
+    let target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
+    const hash = target.indexOf('#');
+    if (hash !== -1) target = target.slice(0, hash).trim();
+    target = target.replace(/\\/g, '/');
+    if (!/\.(png|jpe?g|gif|webp)$/i.test(target)) return false;
+    const label = (pipe === -1 ? '' : raw.slice(pipe + 1)).trim() || target.split('/').pop();
+    if (!silent) {
+      const token = state.push('wiki_image', '', 0);
+      token.meta = { source: target, alt: label };
+    }
+    state.pos = end + 2;
+    return true;
+  });
+  markdown.renderer.rules.wiki_image = (tokens, index) => {
+    const { source, alt } = tokens[index].meta;
+    const escape = markdown.utils.escapeHtml;
+    return `<img data-local-src="${escape(source)}" alt="${escape(alt)}" loading="lazy">`;
+  };
   markdown.renderer.rules.wiki_link = (tokens, index) => {
     const { target, label } = tokens[index].meta;
     const escape = markdown.utils.escapeHtml;
@@ -635,6 +665,7 @@
     $('searchInput').value = '';
     setMode(mode);
     loadImages(version);
+    syncOpenTitle(data);
     refreshBacklinks();
   }
 
@@ -804,6 +835,133 @@
     $('libraryNote').hidden = !libraryTruncated;
   }
 
+  function cleanTitle(value) {
+    const collapsed = value.trim().replace(/\s+/g, ' ');
+    const chars = [...collapsed];
+    if (chars.length <= 120) return collapsed;
+    return `${chars.slice(0, 119).join('')}…`;
+  }
+
+  function unquoteTitle(value) {
+    if (value.length >= 2) {
+      const quote = value[0];
+      if ((quote === '"' || quote === "'") && value.endsWith(quote)) return value.slice(1, -1);
+    }
+    return value;
+  }
+
+  function validFrontMatter(text) {
+    const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+    if (!match) return null;
+    const fields = [];
+    for (const line of match[1].split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const field = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+      if (!field) return null;
+      fields.push([field[1].toLowerCase(), unquoteTitle(field[2].trim())]);
+    }
+    return { fields, body: text.slice(match[0].length) };
+  }
+
+  function setextHeading(line, underline) {
+    const indent = line.length - line.trimStart().length;
+    const text = line.trim();
+    if (indent >= 4 || !text || /^[#>*+\-`|]/.test(text)) return '';
+    const marks = underline.trim();
+    const markIndent = underline.length - underline.trimStart().length;
+    if (markIndent > 3 || !marks || !/^=+$/.test(marks)) return '';
+    return cleanTitle(text);
+  }
+
+  function firstHeading(text) {
+    const lines = text.split(/\r?\n/);
+    let fence = null;
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const fenceMatch = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fenceMatch) {
+        const marker = fenceMatch[2][0];
+        if (!fence) fence = { marker, length: fenceMatch[2].length };
+        else if (fence.marker === marker && fenceMatch[2].length >= fence.length && fenceMatch[3].trim() === '') fence = null;
+        continue;
+      }
+      if (fence) continue;
+      const atx = /^( {0,3})(#{1,6})[ \t]+(.*)$/.exec(line);
+      if (atx) {
+        const heading = atx[3].trim().replace(/\s+#+\s*$/, '').trim();
+        if (heading) return cleanTitle(heading);
+        continue;
+      }
+      if (index + 1 < lines.length) {
+        const setext = setextHeading(line, lines[index + 1]);
+        if (setext) return setext;
+      }
+    }
+    return '';
+  }
+
+  function noteTitle(text) {
+    const matter = validFrontMatter(text);
+    if (matter) {
+      const title = matter.fields.find(([key, value]) => key === 'title' && value)?.[1];
+      if (title) return cleanTitle(title);
+      return firstHeading(matter.body);
+    }
+    return firstHeading(text);
+  }
+
+  function fileLabel(file) {
+    const title = (file.title || '').trim();
+    return title || file.name || (file.relative || '').split('/').pop() || '';
+  }
+
+  function fillFileButton(button, file) {
+    const label = fileLabel(file);
+    const name = file.name || (file.relative || '').split('/').pop() || label;
+    button.replaceChildren();
+    const title = document.createElement('span');
+    title.className = 'file-title';
+    title.textContent = label;
+    button.append(title);
+    if (label !== name) {
+      const path = document.createElement('span');
+      path.className = 'file-path';
+      path.textContent = name;
+      button.append(path);
+    }
+    button.title = file.relative || name;
+    button.dataset.name = name;
+    if ((file.title || '').trim()) button.dataset.title = file.title.trim();
+    else delete button.dataset.title;
+  }
+
+  function syncOpenTitle(data) {
+    const title = noteTitle(data?.text || '');
+    const path = data?.path || '';
+    const relative = data?.webRelative || '';
+    const file = libraryFiles.find((item) => (path && item.path === path) || (relative && item.relative === relative));
+    if (!file || (file.title || '') === title) return;
+    file.title = title;
+    const button = [...$('fileList').querySelectorAll('.file-link')].find((item) => (path && item.dataset.path === path) || (relative && item.dataset.relative === relative));
+    if (!button) return;
+    fillFileButton(button, file);
+    if (path) button.dataset.path = path;
+    if (relative) button.dataset.relative = relative;
+    button.classList.add('active');
+  }
+
+  async function noteTitleFromHandle(handle) {
+    try {
+      const blob = await handle.getFile();
+      if (blob.size > 10 * 1024 * 1024) return '';
+      const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 16 * 1024)).arrayBuffer());
+      const text = decodeSearchBytes(bytes);
+      return text ? noteTitle(text) : '';
+    } catch {
+      return '';
+    }
+  }
+
   function renderLibrary() {
     const list = $('fileList');
     list.replaceChildren();
@@ -813,8 +971,7 @@
       button.className = 'file-link';
       const depth = Math.min(3, file.relative.split('/').length - 1);
       if (depth) button.classList.add(`depth-${depth}`);
-      button.textContent = file.name || file.relative.split('/').pop();
-      button.title = file.relative;
+      fillFileButton(button, file);
       if (file.path) button.dataset.path = file.path;
       if (file.relative) button.dataset.relative = file.relative;
       button.addEventListener('click', () => {
@@ -1152,9 +1309,10 @@
   function applyFileFilter() {
     const query = $('fileFilter').value.trim().toLocaleLowerCase();
     for (const button of $('fileList').querySelectorAll('.file-link')) {
-      const name = button.textContent.toLocaleLowerCase();
+      const name = (button.dataset.name || '').toLocaleLowerCase();
+      const title = (button.dataset.title || button.textContent).toLocaleLowerCase();
       const relative = (button.dataset.relative || '').toLocaleLowerCase();
-      button.hidden = Boolean(query) && !name.includes(query) && !relative.includes(query);
+      button.hidden = Boolean(query) && !title.includes(query) && !name.includes(query) && !relative.includes(query);
     }
   }
 
@@ -1359,7 +1517,8 @@
       const lower = name.toLowerCase();
       if (name.startsWith('.') || lower === 'node_modules' || lower === 'target' || lower === 'dist') continue;
       if (handle.kind === 'file' && /\.(md|markdown)$/i.test(name)) {
-        files.push({ name, relative: `${prefix}${name}`, handle, parent: dir });
+        const title = await noteTitleFromHandle(handle);
+        files.push({ name, relative: `${prefix}${name}`, handle, parent: dir, title });
       } else if (handle.kind === 'directory') {
         await collectMarkdown(handle, `${prefix}${name}/`, depth + 1, files);
       }
