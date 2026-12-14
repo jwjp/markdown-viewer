@@ -1037,11 +1037,8 @@
     const hits = [];
     for (const file of libraryFiles) {
       if (hits.length >= 40) break;
-      if (!file.handle || file.relative.replace(/\\/g, '/') === currentRelative) continue;
-      const blob = await file.handle.getFile();
-      if (blob.size > 10 * 1024 * 1024) continue;
-      const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 512 * 1024)).arrayBuffer());
-      const text = decodeSearchBytes(bytes);
+      if (file.relative.replace(/\\/g, '/') === currentRelative) continue;
+      const text = await libraryFileText(file);
       if (!text) continue;
       for (const match of NoteModel.wikiFileTargets(text)) {
         const resolved = findLibraryFile(match.target, file.relative);
@@ -1261,6 +1258,21 @@
     return null;
   }
 
+  async function libraryFileText(file) {
+    if (!file?.handle) return null;
+    const blob = await file.handle.getFile();
+    const stamp = `${blob.size}:${blob.lastModified}`;
+    if (file.searchStamp === stamp && Object.hasOwn(file, 'searchText')) return file.searchText;
+    let text = null;
+    if (blob.size <= 10 * 1024 * 1024) {
+      const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 512 * 1024)).arrayBuffer());
+      text = decodeSearchBytes(bytes);
+    }
+    file.searchStamp = stamp;
+    file.searchText = text;
+    return text;
+  }
+
   function hitsInText(text, query) {
     const chars = Array.from(text.slice(0, 80000));
     const folded = [];
@@ -1317,11 +1329,7 @@
     const hits = [];
     for (const file of libraryFiles) {
       if (hits.length >= 40) break;
-      if (!file.handle) continue;
-      const blob = await file.handle.getFile();
-      if (blob.size > 10 * 1024 * 1024) continue;
-      const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 512 * 1024)).arrayBuffer());
-      const text = decodeSearchBytes(bytes);
+      const text = await libraryFileText(file);
       if (!text) continue;
       for (const match of hitsInText(text, query)) {
         hits.push({ path: file.path || '', relative: file.relative, line: match.line, snippet: match.snippet, file });
