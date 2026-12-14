@@ -12,14 +12,16 @@ The installer is currently unsigned, so Windows SmartScreen may display a warnin
 
 ## Features
 
-- Read CommonMark-style Markdown with tables, task lists, strikethrough, code blocks, links, and images in the document folder
-- Navigate with a heading outline, search the rendered page or source, and switch to source view
-- Switch between light and dark themes and English and Korean
-- Open a file through the picker, drag and drop, or Windows Explorer
+- Read CommonMark-style Markdown with tables, task lists, strikethrough, GitHub alerts, code blocks, links, and images in the document folder
+- Highlight common code languages and copy a code block
+- Navigate with a heading outline that follows the section in view, search the rendered page or source, and move back and forward between documents
+- Adjust text size and line width, print, and use light, dark, or the system theme
+- Switch between English and Korean, with a Korean serif face for the document body
+- Open a file or a folder through the picker, drag and drop, or Windows Explorer. Recent files are remembered in the Windows app
 - Read documents offline with no account or telemetry
 - Check for a new Windows version and install a verified update in the app
 
-Raw HTML in Markdown is displayed as text. Remote images are not loaded. Local PNG, JPEG, GIF, and WebP images are available in the Windows app when they are inside the opened document's folder. Browser file selection cannot grant access to neighboring image files, so it shows image alt text instead. Files must be UTF-8 and at most 10 MB; local images are limited to 8 MB each.
+Raw HTML in Markdown is displayed as text. Remote images are not loaded. Local PNG, JPEG, GIF, and WebP images are shown when they are inside the opened document's folder. Opening a folder in the Windows app, or in a browser that supports the File System Access API, also makes those neighboring images and relative Markdown links available. Choosing a single file in the browser cannot grant access to neighboring files, so images fall back to their alt text. Documents can be UTF-8, UTF-16, or Korean CP949, up to 10 MB. Local images are limited to 8 MB each. Folder view skips hidden directories and `node_modules`, `target`, and `dist`, and lists at most 500 Markdown files.
 
 ## App updates
 
@@ -56,7 +58,7 @@ Run `./scripts/build-release.ps1` for a signed local build, or push a `v<version
 
 The interface lives in `docs/`. Tauri commands and installer settings live in `src-tauri/`. `src-tauri/windows/installer.nsi` is based on the Tauri 2.11.5 NSIS template; review it when upgrading the Tauri CLI. Open a pull request with a reproducible issue or improvement. Please write code comments and primary docs in English and update the Korean README for user-facing changes.
 
-Markdown rendering uses [markdown-it](https://github.com/markdown-it/markdown-it) and [DOMPurify](https://github.com/cure53/DOMPurify). Their license notices are in `docs/vendor/`.
+Markdown rendering uses [markdown-it](https://github.com/markdown-it/markdown-it) and [DOMPurify](https://github.com/cure53/DOMPurify). Code highlighting uses [highlight.js](https://github.com/highlightjs/highlight.js). The reading font is [Noto Serif KR](https://fonts.google.com/noto/specimen/Noto+Serif+KR). License notices are in `docs/vendor/` and `docs/fonts/`.
 
 ## License
 

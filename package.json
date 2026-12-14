@@ -12,6 +12,8 @@
     "desktop:build:release": "tauri build"
   },
   "devDependencies": {
+    "@fontsource/noto-serif-kr": "5.2.8",
+    "@highlightjs/cdn-assets": "11.11.1",
     "@tauri-apps/cli": "2.11.5",
     "dompurify": "3.4.17",
     "markdown-it": "14.3.3",

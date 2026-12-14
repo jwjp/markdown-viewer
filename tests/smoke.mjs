@@ -1,31 +1,80 @@
 import { strict as assert } from 'node:assert';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 
+const sample = `# Hello world
+
+A [link](https://example.com) and **bold** text.
+
+## Details
+
+## Details
+
+> [!NOTE]
+> Remember this
+
+| A | B |
+|---|---|
+| 1 | 2 |
+
+- [x] Complete
+- [ ] Next
+
+\`\`\`js
+function greet() {
+  return "hi";
+}
+\`\`\`
+
+<script>window.hacked=true</script>`;
+
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  await page.addInitScript(() => {
+    localStorage.removeItem('markdown-viewer-theme');
+    localStorage.removeItem('markdown-viewer-font-size');
+    localStorage.removeItem('markdown-viewer-measure');
+    localStorage.removeItem('markdown-viewer-recent');
+  });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(pathToFileURL(resolve('docs/index.html')).href);
+  const folderAvailable = await page.evaluate(() => typeof window.showDirectoryPicker === 'function');
+  assert.equal(await page.locator('#folderButton').isHidden(), !folderAvailable);
+  assert.equal(await page.locator('#welcomeFolderButton').isHidden(), !folderAvailable);
   await page.locator('#fileInput').setInputFiles({
     name: 'example.md',
     mimeType: 'text/markdown',
-    buffer: Buffer.from('# Hello world\n\nA [link](https://example.com) and **bold** text.\n\n## Details\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n- [x] Complete\n- [ ] Next\n\n<script>window.hacked=true</script>')
+    buffer: Buffer.from(sample)
   });
   await page.locator('#preview h1').waitFor();
   assert.equal(await page.locator('#preview h1').textContent(), 'Hello world');
-  assert.equal(await page.locator('#outlineList a').count(), 2);
+  assert.equal(await page.locator('#preview h1').getAttribute('id'), 'hello-world');
+  assert.equal(await page.locator('#outlineList a').count(), 3);
+  assert.equal(await page.locator('#preview h2').nth(1).getAttribute('id'), 'details-1');
   assert.equal(await page.locator('#preview table').count(), 1);
   assert.equal(await page.locator('#preview input[type=checkbox]').count(), 2);
+  assert.equal(await page.locator('#preview .hljs-keyword').count() > 0, true);
+  assert.equal(await page.locator('#preview .code-copy').textContent(), 'Copy');
+  assert.equal(await page.locator('#preview .alert-title').textContent(), 'Note');
   assert.equal(await page.evaluate(() => window.hacked), undefined);
   assert.equal(await page.locator('#preview script').count(), 0);
+  assert.equal(await page.locator('#backButton').isDisabled(), true);
   await page.locator('#languageSelect').selectOption('ko');
   assert.equal(await page.locator('#openButton').textContent(), '파일 열기');
+  assert.equal(await page.locator('#preview .alert-title').textContent(), '참고');
   await page.locator('#searchInput').fill('bold');
+  await page.waitForTimeout(200);
   assert.equal(await page.locator('#searchCount').textContent(), '1/1');
+  await page.locator('#fontLargerButton').click();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--reading-size').trim()), '18px');
+  await page.locator('#widthButton').click();
+  assert.equal(await page.locator('html').getAttribute('data-measure'), 'wide');
+  assert.equal(readFileSync('docs/style.css', 'utf8').includes('@media print'), true);
+  assert.equal(await page.locator('link[href="./style.css"]').count(), 1);
   mkdirSync('.test-artifacts', { recursive: true });
   await page.screenshot({ path: '.test-artifacts/viewer-preview.png', fullPage: true });
   await page.locator('#sourceButton').click();
@@ -33,7 +82,31 @@ try {
   await page.locator('#themeButton').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   await page.screenshot({ path: '.test-artifacts/viewer-smoke.png', fullPage: true });
+  await page.locator('#previewButton').click();
+  await page.locator('#fileInput').setInputFiles({
+    name: 'second.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Second file\n')
+  });
+  await page.locator('#preview h1', { hasText: 'Second file' }).waitFor();
+  assert.equal(await page.locator('#backButton').isDisabled(), false);
+  await page.locator('#backButton').click();
+  await page.locator('#preview h1', { hasText: 'Hello world' }).waitFor();
+  await page.locator('#forwardButton').click();
+  await page.locator('#preview h1', { hasText: 'Second file' }).waitFor();
+  await page.locator('#fileInput').setInputFiles({
+    name: 'hangul.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.concat([Buffer.from('# '), Buffer.from('bec8b3e7', 'hex'), Buffer.from('\n')])
+  });
+  await page.locator('#preview h1', { hasText: '안녕' }).waitFor();
   assert.deepEqual(errors, []);
+
+  const systemPage = await browser.newPage({ viewport: { width: 1280, height: 850 }, colorScheme: 'dark' });
+  await systemPage.addInitScript(() => localStorage.removeItem('markdown-viewer-theme'));
+  await systemPage.goto(pathToFileURL(resolve('docs/index.html')).href);
+  assert.equal(await systemPage.locator('html').getAttribute('data-theme'), 'dark');
+  await systemPage.close();
 
   const updatePage = await browser.newPage();
   await updatePage.addInitScript(() => {
@@ -42,7 +115,7 @@ try {
       core: {
         invoke: async (command) => {
           window.updateCalls.push(command);
-          if (command === 'startup_document') return null;
+          if (command === 'startup_open') return null;
           if (command === 'prepare_update') return '0.1.2';
           if (command === 'install_update') return null;
           throw new Error(`Unexpected command: ${command}`);
@@ -57,7 +130,7 @@ try {
   await updatePage.locator('#languageSelect').selectOption('ko');
   assert.equal(await updatePage.locator('#updateMessage').textContent(), '버전 0.1.2 업데이트를 설치할 수 있습니다.');
   await updatePage.locator('#updateInstallButton').click();
-  assert.deepEqual(await updatePage.evaluate(() => window.updateCalls), ['startup_document', 'prepare_update', 'install_update']);
+  assert.deepEqual(await updatePage.evaluate(() => window.updateCalls), ['startup_open', 'prepare_update', 'install_update']);
   assert.equal(await updatePage.locator('#updateMessage').textContent(), '업데이트를 설치하는 중…');
   console.log('Browser smoke test passed.');
 } finally {

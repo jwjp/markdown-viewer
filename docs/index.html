@@ -8,17 +8,21 @@
     <title>Markdown Viewer</title>
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./style.css" />
+    <script src="./theme-init.js"></script>
     <script defer src="./vendor/markdown-it.min.js"></script>
     <script defer src="./vendor/purify.min.js"></script>
+    <script defer src="./vendor/highlight.min.js"></script>
+    <script defer src="./vendor/powershell.min.js"></script>
+    <script defer src="./vendor/dockerfile.min.js"></script>
     <script defer src="./app.js"></script>
   </head>
   <body>
     <div class="app-shell" id="dropZone">
       <header class="topbar">
-        <a class="brand" href="./" aria-label="Markdown Viewer home">
+        <button class="brand" id="homeButton" type="button" aria-label="Markdown Viewer home">
           <img src="./icon.svg" alt="" />
           <span>Markdown Viewer</span>
-        </a>
+        </button>
         <span class="file-name" id="fileName" aria-live="polite"></span>
         <div class="top-actions">
           <span class="local-badge" data-i18n="private">Files stay local</span>
@@ -28,6 +32,7 @@
             <option value="en">English</option>
             <option value="ko">한국어</option>
           </select>
+          <button class="folder-button" id="folderButton" type="button" data-i18n="openFolder" hidden>Open folder</button>
           <button class="primary-button" id="openButton" type="button" data-i18n="open">Open file</button>
         </div>
       </header>
@@ -39,18 +44,28 @@
       </div>
 
       <div class="toolbar" id="toolbar" hidden>
+        <div class="nav-group" role="group" aria-label="Document history">
+          <button id="backButton" type="button" data-i18n-title="back" aria-label="Back" title="Back" disabled>←</button>
+          <button id="forwardButton" type="button" data-i18n-title="forward" aria-label="Forward" title="Forward" disabled>→</button>
+        </div>
         <div class="view-switch" role="group" aria-label="View mode">
           <button id="previewButton" class="selected" type="button" data-i18n="preview">Preview</button>
           <button id="sourceButton" type="button" data-i18n="source">Source</button>
+        </div>
+        <div class="reading-controls" role="group" aria-label="Reading display">
+          <button id="fontSmallerButton" type="button" data-i18n-title="smaller" aria-label="Smaller text" title="Smaller text">A−</button>
+          <button id="fontLargerButton" type="button" data-i18n-title="larger" aria-label="Larger text" title="Larger text">A+</button>
+          <button id="widthButton" type="button" data-i18n-title="widthNormal" aria-label="Normal width" title="Normal width">↔</button>
         </div>
         <div class="toolbar-spacer"></div>
         <div class="search-group" id="searchGroup">
           <input id="searchInput" type="search" data-i18n-placeholder="search" placeholder="Find in document" aria-label="Find in document" />
           <span id="searchCount" aria-live="polite"></span>
-          <button id="previousButton" type="button" aria-label="Previous match" title="Previous match">↑</button>
-          <button id="nextButton" type="button" aria-label="Next match" title="Next match">↓</button>
+          <button id="previousButton" type="button" data-i18n-title="previousMatch" aria-label="Previous match" title="Previous match">↑</button>
+          <button id="nextButton" type="button" data-i18n-title="nextMatch" aria-label="Next match" title="Next match">↓</button>
         </div>
-        <button class="outline-toggle" id="outlineButton" type="button" data-i18n="outline">Outline</button>
+        <button class="outline-toggle" id="printButton" type="button" data-i18n="print">Print</button>
+        <button class="outline-toggle" id="outlineButton" type="button">Outline</button>
       </div>
 
       <main class="main-area" id="mainArea">
@@ -58,16 +73,31 @@
           <div class="welcome-mark"><img src="./icon.svg" alt="" /></div>
           <p class="eyebrow" data-i18n="eyebrow">A clear place to read</p>
           <h1 data-i18n="welcomeTitle">Your Markdown, beautifully readable.</h1>
-          <p class="welcome-copy" data-i18n="welcomeCopy">Open a .md file or drop it here. Your document stays on this device.</p>
-          <button class="primary-button large" id="welcomeOpenButton" type="button" data-i18n="choose">Choose a Markdown file</button>
-          <p class="welcome-hint" data-i18n="formats">Supports .md and .markdown · UTF-8 · Up to 10 MB</p>
+          <p class="welcome-copy" data-i18n="welcomeCopy">Open a Markdown file or a folder of notes. Your documents stay on this device.</p>
+          <div class="welcome-actions">
+            <button class="primary-button large" id="welcomeOpenButton" type="button" data-i18n="choose">Choose a Markdown file</button>
+            <button class="secondary-button large" id="welcomeFolderButton" type="button" data-i18n="openFolder" hidden>Open folder</button>
+          </div>
+          <button class="secondary-button" id="returnButton" type="button" data-i18n="returnToDocument" hidden>Return to document</button>
+          <div class="recent" id="recent" hidden>
+            <div class="recent-heading" data-i18n="recent">Recent files</div>
+            <div id="recentList"></div>
+          </div>
+          <p class="welcome-hint" data-i18n="formats">Supports .md and .markdown · UTF-8, UTF-16, or CP949 · Up to 10 MB</p>
           <input id="fileInput" type="file" accept=".md,.markdown,text/markdown" hidden />
         </section>
 
         <div class="reader" id="reader" hidden>
-          <aside class="outline" id="outlinePanel" aria-label="Document outline">
-            <div class="outline-heading" data-i18n="onThisPage">On this page</div>
-            <nav id="outlineList"></nav>
+          <aside class="sidebar" id="sidebar" hidden>
+            <section class="files" id="filesPanel" hidden>
+              <div class="outline-heading" data-i18n="files">Files</div>
+              <p class="library-note" id="libraryNote" data-i18n="libraryTruncated" hidden>Showing the first 500 Markdown files.</p>
+              <nav id="fileList"></nav>
+            </section>
+            <section class="outline" id="outlinePanel" aria-label="Document outline">
+              <div class="outline-heading" data-i18n="onThisPage">On this page</div>
+              <nav id="outlineList"></nav>
+            </section>
           </aside>
           <div class="document-scroller" id="documentScroller">
             <article class="markdown-body" id="preview" aria-label="Markdown preview"></article>

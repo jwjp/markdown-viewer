@@ -12,14 +12,16 @@ Markdown Viewer는 마크다운 파일을 읽기 전용으로 여는 오픈소�
 
 ## 기능
 
-- 표, 작업 목록, 취소선, 코드 블록, 링크, 문서 폴더의 이미지를 포함한 마크다운 읽기
-- 제목 목차, 본문과 원문 검색, 원문 보기
-- 밝은/어두운 테마 및 영어/한국어 전환
-- 파일 선택, 끌어 놓기, Windows 탐색기에서 열기
+- 표, 작업 목록, 취소선, GitHub 알림, 코드 블록, 링크, 문서 폴더의 이미지를 포함한 마크다운 읽기
+- 자주 쓰는 언어의 코드 강조와 코드 복사
+- 읽는 위치를 따라가는 제목 목차, 본문과 원문 검색, 문서 사이 앞/뒤 이동
+- 글자 크기와 줄 너비 조절, 인쇄, 밝은/어두운/시스템 테마
+- 영어/한국어 전환과 본문용 한국어 명조 글꼴
+- 파일 또는 폴더 선택, 끌어 놓기, Windows 탐색기에서 열기. Windows 앱은 최근 파일을 기억합니다
 - 계정과 원격 분석 없이 오프라인으로 사용
 - Windows 앱에서 새 버전을 확인하고 검증된 업데이트 설치
 
-마크다운의 HTML은 텍스트로 표시합니다. 원격 이미지는 불러오지 않습니다. Windows 앱은 열린 문서 폴더 안의 PNG, JPEG, GIF, WebP 이미지를 표시합니다. 브라우저의 파일 선택 기능은 주변 이미지 파일에 접근할 수 없어 이미지 대체 텍스트를 표시합니다. 문서는 UTF-8이며 최대 10 MB, 로컬 이미지는 각각 최대 8 MB입니다.
+마크다운의 HTML은 텍스트로 표시합니다. 원격 이미지는 불러오지 않습니다. 열린 문서 폴더 안의 PNG, JPEG, GIF, WebP 이미지는 Windows 앱에서 표시됩니다. 폴더를 열면 같은 폴더의 상대 링크와 이미지도 열 수 있습니다. File System Access API를 지원하는 브라우저에서도 폴더를 열면 같습니다. 브라우저에서 파일 하나만 고르면 주변 파일에 접근할 수 없어 이미지는 대체 텍스트로 표시됩니다. 문서는 UTF-8, UTF-16, 한국어 CP949를 읽을 수 있고 최대 10 MB입니다. 로컬 이미지는 각각 최대 8 MB입니다. 폴더 보기에서는 숨은 디렉터리와 `node_modules`, `target`, `dist`를 건너뛰고 마크다운 파일은 최대 500개까지 보여 줍니다.
 
 ## 앱 업데이트
 
@@ -56,7 +58,7 @@ NSIS 설치 파일은 `src-tauri/target/release/bundle/nsis/`에 생성됩니다
 
 화면 코드는 `docs/`, Tauri 명령과 설치 설정은 `src-tauri/`에 있습니다. `src-tauri/windows/installer.nsi`는 Tauri 2.11.5 NSIS 템플릿을 바탕으로 합니다. Tauri CLI를 올릴 때 함께 검토하세요. 재현 가능한 문제와 개선 사항은 Pull Request로 보내주세요. 코드 주석과 기본 문서는 영어로 작성하고 사용자 기능이 바뀌면 한국어 README도 갱신해 주세요.
 
-마크다운 렌더링에는 [markdown-it](https://github.com/markdown-it/markdown-it)과 [DOMPurify](https://github.com/cure53/DOMPurify)를 사용합니다. 라이선스 고지는 `docs/vendor/`에 있습니다.
+마크다운 렌더링에는 [markdown-it](https://github.com/markdown-it/markdown-it)과 [DOMPurify](https://github.com/cure53/DOMPurify)를 사용합니다. 코드 강조에는 [highlight.js](https://github.com/highlightjs/highlight.js)를, 본문 글꼴에는 [Noto Serif KR](https://fonts.google.com/noto/specimen/Noto+Serif+KR)를 사용합니다. 라이선스 고지는 `docs/vendor/`와 `docs/fonts/`에 있습니다.
 
 ## 라이선스
 
