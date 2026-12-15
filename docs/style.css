@@ -947,6 +947,61 @@ a {
   color: var(--muted);
   font-size: 0.86em;
 }
+.markdown-body img[data-local-src],
+.markdown-body img[src] {
+  cursor: zoom-in;
+}
+html[data-focus="true"] .topbar,
+html[data-focus="true"] .toolbar,
+html[data-focus="true"] .update-banner,
+html[data-focus="true"] .sidebar {
+  display: none !important;
+}
+.focus-exit {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 32;
+  height: 35px;
+  padding: 0 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: rgba(15, 20, 28, 0.82);
+  cursor: zoom-out;
+}
+.lightbox img {
+  max-width: min(1100px, 100%);
+  max-height: calc(100vh - 56px);
+  object-fit: contain;
+  border-radius: 8px;
+  background: #fff;
+  cursor: default;
+}
+.lightbox-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1c2430;
+  font-size: 22px;
+  line-height: 1;
+}
 .markdown-body .footnotes {
   margin-top: 2.2em;
   border-top: 1px solid var(--line);
@@ -1278,6 +1333,8 @@ html[data-theme="dark"] .update-banner {
   .toast,
   .quick-switch,
   .peek,
+  .focus-exit,
+  .lightbox,
   .document-footer,
   .code-bar {
     display: none !important;

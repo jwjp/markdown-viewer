@@ -20,7 +20,7 @@
   ]);
   const words = {
     en: {
-      private: 'Files stay local', themeLight: 'Switch to light theme', themeDark: 'Switch to dark theme',
+      private: 'Files stay local', themeLight: 'Switch to light theme', themeDark: 'Switch to dark theme', themeSystem: 'Use the system theme',
       open: 'Open file', openFolder: 'Open folder', preview: 'Preview', source: 'Source',
       checkUpdates: 'Check for updates', checkingUpdates: 'Checking…', updateAvailable: 'Version {version} is ready to install.',
       installUpdate: 'Install update', installingUpdate: 'Installing the update…', noUpdate: 'You have the latest version.',
@@ -35,6 +35,7 @@
       noMatches: 'No matches', imageUnavailable: 'Image unavailable', words: 'words', lines: 'lines',
       back: 'Back', forward: 'Forward', smaller: 'Smaller text', larger: 'Larger text',
       widthNarrow: 'Narrow width', widthNormal: 'Normal width', widthWide: 'Wide width', print: 'Print',
+      focus: 'Focus', focusExit: 'Show the bars', closeImage: 'Close image',
       copyCode: 'Copy', copied: 'Copied', copyFailed: 'Could not copy the code.',
       recent: 'Recent files', returnToDocument: 'Return to document', emptyFolder: 'That folder has no Markdown files.',
       libraryTruncated: 'Showing the first 500 Markdown files.',
@@ -48,7 +49,7 @@
       alertNote: 'Note', alertTip: 'Tip', alertImportant: 'Important', alertWarning: 'Warning', alertCaution: 'Caution'
     },
     ko: {
-      private: '파일은 내 기기에', themeLight: '밝은 테마로 전환', themeDark: '어두운 테마로 전환',
+      private: '파일은 내 기기에', themeLight: '밝은 테마로 전환', themeDark: '어두운 테마로 전환', themeSystem: '시스템 테마로 전환',
       open: '파일 열기', openFolder: '폴더 열기', preview: '미리보기', source: '원문',
       checkUpdates: '업데이트 확인', checkingUpdates: '확인 중…', updateAvailable: '버전 {version} 업데이트를 설치할 수 있습니다.',
       installUpdate: '업데이트 설치', installingUpdate: '업데이트를 설치하는 중…', noUpdate: '최신 버전입니다.',
@@ -63,6 +64,7 @@
       noMatches: '검색 결과 없음', imageUnavailable: '이미지를 표시할 수 없음', words: '단어', lines: '줄',
       back: '뒤로', forward: '앞으로', smaller: '글자 작게', larger: '글자 크게',
       widthNarrow: '좁은 폭', widthNormal: '보통 폭', widthWide: '넓은 폭', print: '인쇄',
+      focus: '집중', focusExit: '막대 보기', closeImage: '이미지 닫기',
       copyCode: '복사', copied: '복사함', copyFailed: '코드를 복사하지 못했습니다.',
       recent: '최근 파일', returnToDocument: '문서로 돌아가기', emptyFolder: '이 폴더에는 마크다운 파일이 없습니다.',
       libraryTruncated: '앞부분 500개의 마크다운 파일만 표시합니다.',
@@ -463,9 +465,15 @@
     updateHistoryButtons();
   }
 
+  function nextTheme() {
+    if (themePreference === 'system') return 'light';
+    if (themePreference === 'light') return 'dark';
+    return 'system';
+  }
+
   function refreshThemeButton() {
-    const resolved = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-    const label = t(resolved === 'dark' ? 'themeLight' : 'themeDark');
+    const next = nextTheme();
+    const label = t(next === 'system' ? 'themeSystem' : next === 'light' ? 'themeLight' : 'themeDark');
     $('themeButton').title = label;
     $('themeButton').setAttribute('aria-label', label);
   }
@@ -478,6 +486,32 @@
     const color = document.querySelector('meta[name="theme-color"]');
     if (color) color.content = resolved === 'dark' ? '#141c28' : '#f5f6f8';
     refreshThemeButton();
+  }
+
+  let focusMode = false;
+
+  function setFocus(on) {
+    focusMode = Boolean(on) && !$('reader').hidden;
+    if (focusMode) document.documentElement.dataset.focus = 'true';
+    else delete document.documentElement.dataset.focus;
+    $('focusButton').classList.toggle('selected', focusMode);
+    $('focusButton').setAttribute('aria-pressed', focusMode ? 'true' : 'false');
+    $('focusExit').hidden = !focusMode;
+    if (focusMode) hidePeek();
+  }
+
+  function closeLightbox() {
+    $('lightbox').hidden = true;
+    $('lightboxImage').removeAttribute('src');
+    $('lightboxImage').alt = '';
+  }
+
+  function openLightbox(image) {
+    if (!image?.src) return;
+    hidePeek();
+    $('lightboxImage').src = image.src;
+    $('lightboxImage').alt = image.alt || '';
+    $('lightbox').hidden = false;
   }
 
   function applyReading() {
@@ -910,6 +944,7 @@
       heading.textContent = prepared.title;
       $('preview').prepend(heading);
     }
+    closeLightbox();
     revokeUrls();
     localizeAlerts();
     markWikiLinks();
@@ -992,6 +1027,8 @@
   }
 
   function showWelcome() {
+    setFocus(false);
+    closeLightbox();
     stopWatching();
     if (documentData?.path && !$('reader').hidden) rememberScroll(documentData.path, currentScroll());
     $('welcome').hidden = false;
@@ -2425,9 +2462,9 @@
   $('fileInput').addEventListener('change', (event) => { openBrowserFile(event.target.files?.[0]); event.target.value = ''; });
   $('languageSelect').addEventListener('change', (event) => setLanguage(event.target.value));
   $('themeButton').addEventListener('click', () => {
-    const resolved = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-    themePreference = resolved === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('markdown-viewer-theme', themePreference);
+    themePreference = nextTheme();
+    if (themePreference === 'system') localStorage.removeItem('markdown-viewer-theme');
+    else localStorage.setItem('markdown-viewer-theme', themePreference);
     applyTheme();
   });
   $('previewButton').addEventListener('click', () => setMode('preview'));
@@ -2453,7 +2490,17 @@
     localStorage.setItem('markdown-viewer-measure', measure);
     applyReading();
   });
+  $('focusButton').addEventListener('click', () => setFocus(!focusMode));
+  $('focusExit').addEventListener('click', () => setFocus(false));
   $('printButton').addEventListener('click', () => window.print());
+  $('lightbox').addEventListener('click', (event) => {
+    if (event.target === $('lightboxImage')) return;
+    closeLightbox();
+  });
+  $('lightboxClose').addEventListener('click', (event) => {
+    event.stopPropagation();
+    closeLightbox();
+  });
   $('searchInput').addEventListener('compositionstart', () => { composing = true; });
   $('searchInput').addEventListener('compositionend', () => { composing = false; scheduleSearch(); });
   $('searchInput').addEventListener('input', () => { if (!composing) scheduleSearch(); });
@@ -2502,6 +2549,12 @@
     if (copy) {
       event.preventDefault();
       copyCode(copy);
+      return;
+    }
+    const image = event.target.closest('img');
+    if (image?.src && !image.closest('a')) {
+      event.preventDefault();
+      openLightbox(image);
       return;
     }
     handleLink(event);
@@ -2609,6 +2662,17 @@
     if (!$('quickSwitch').hidden && event.key === 'Escape') {
       event.preventDefault();
       closeQuickSwitch();
+      return;
+    }
+    if (event.key === 'Escape' && !$('lightbox').hidden) {
+      event.preventDefault();
+      closeLightbox();
+      return;
+    }
+    if (event.key === 'Escape' && focusMode) {
+      event.preventDefault();
+      setFocus(false);
+      hidePeek();
       return;
     }
     if (event.altKey && event.key === 'ArrowLeft') { event.preventDefault(); goHistory(-1); }

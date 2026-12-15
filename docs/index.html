@@ -67,6 +67,7 @@
           <button id="previousButton" type="button" data-i18n-title="previousMatch" aria-label="Previous match" title="Previous match">↑</button>
           <button id="nextButton" type="button" data-i18n-title="nextMatch" aria-label="Next match" title="Next match">↓</button>
         </div>
+        <button class="outline-toggle" id="focusButton" type="button" data-i18n="focus" aria-pressed="false">Focus</button>
         <button class="outline-toggle" id="printButton" type="button" data-i18n="print">Print</button>
         <button class="outline-toggle" id="outlineButton" type="button">Outline</button>
       </div>
@@ -139,6 +140,11 @@
           <div id="quickSwitchList" role="listbox"></div>
           <p class="quick-empty" id="quickSwitchEmpty" hidden></p>
         </div>
+      </div>
+      <button class="focus-exit" id="focusExit" type="button" data-i18n="focusExit" hidden>Show the bars</button>
+      <div class="lightbox" id="lightbox" hidden>
+        <img id="lightboxImage" alt="" />
+        <button class="lightbox-close" id="lightboxClose" type="button" data-i18n-title="closeImage" aria-label="Close image" title="Close image">×</button>
       </div>
       <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
     </div>

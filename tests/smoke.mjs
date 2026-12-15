@@ -79,11 +79,34 @@ try {
   assert.equal(await page.locator('link[href="./style.css"]').count(), 1);
   mkdirSync('.test-artifacts', { recursive: true });
   await page.screenshot({ path: '.test-artifacts/viewer-preview.png', fullPage: true });
+  await page.locator('#focusButton').click();
+  assert.equal(await page.locator('.topbar').isHidden(), true);
+  assert.equal(await page.locator('#toolbar').isHidden(), true);
+  assert.equal(await page.locator('#focusExit').isVisible(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.topbar').isHidden(), false);
+  assert.equal(await page.locator('#focusExit').isHidden(), true);
+  await page.evaluate(() => {
+    const img = document.createElement('img');
+    img.alt = 'Diagram';
+    img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+    document.querySelector('#preview').append(img);
+  });
+  await page.locator('#preview img[alt="Diagram"]').click();
+  await page.locator('#lightbox:not([hidden])').waitFor();
+  assert.equal(await page.locator('#lightboxImage').getAttribute('alt'), 'Diagram');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#lightbox').isHidden(), true);
   await page.locator('#sourceButton').click();
   assert.equal(await page.locator('#source').isVisible(), true);
   await page.locator('#themeButton').click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('markdown-viewer-theme')), 'light');
+  await page.locator('#themeButton').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  assert.equal(await page.locator('#themeButton').getAttribute('aria-label'), '시스템 테마로 전환');
   await page.screenshot({ path: '.test-artifacts/viewer-smoke.png', fullPage: true });
+  await page.locator('#themeButton').click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('markdown-viewer-theme')), null);
   await page.locator('#previewButton').click();
   await page.locator('#fileInput').setInputFiles({
     name: 'second.md',
