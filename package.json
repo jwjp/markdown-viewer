@@ -19,6 +19,6 @@
     "dompurify": "3.5.1",
     "katex": "0.19.1",
     "markdown-it": "14.3.3",
-    "playwright-core": "1.63.0"
+    "playwright-core": "1.66.0"
   }
 }
