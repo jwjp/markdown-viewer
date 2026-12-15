@@ -325,7 +325,7 @@ Body text.
               document: {
                 name: 'readme.md',
                 path: 'C:\\notes\\readme.md',
-                text: '---\ntitle: Welcome\ntags: [work, home]\n---\n\n# Welcome\n\nSee [[Plan#Later]] and [[찾기]].\n'
+                text: '---\ntitle: Welcome\ntags: [work, home]\n---\n\n# Welcome\n\nSee [[Plan#Later]] and [[찾기]].\n\n![[Plan#Later]]\n'
               }
             };
           }
@@ -386,14 +386,18 @@ Body text.
   assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'search.md', 'deep.md', 'leaf.md']);
   assert.equal(await tagPage.locator('#outgoingPanel .outline-heading').textContent(), 'Links');
   assert.deepEqual(await tagPage.locator('#outgoingList .file-title').allTextContents(), ['Plan', '검색']);
+  await tagPage.locator('.note-embed[data-ready] h2', { hasText: 'Later' }).waitFor();
+  assert.match(await tagPage.locator('.note-embed').innerText(), /Afterwards/);
+  assert.equal(await tagPage.locator('#outlineList a', { hasText: /^Later$/ }).count(), 0);
   await tagPage.locator('#fileFilter').fill('찾기');
   assert.deepEqual(await visibleNames(), ['search.md']);
   await tagPage.locator('#fileFilter').fill('');
-  await tagPage.locator('#preview a.wiki-link', { hasText: 'Plan' }).hover();
+  await tagPage.locator('#preview a.wiki-link', { hasText: 'Plan' }).first().hover();
   await tagPage.locator('#peekTitle', { hasText: 'Plan' }).waitFor();
   assert.match(await tagPage.locator('#peekExcerpt').textContent(), /Afterwards/);
   assert.equal(await tagPage.locator('#peekPath').textContent(), 'plan.md');
   await tagPage.locator('#peekOpen').click();
+  await tagPage.locator('#preview h1', { hasText: 'Plan' }).waitFor();
   await tagPage.locator('#preview h2', { hasText: 'Later' }).waitFor();
   assert.equal(await tagPage.locator('#outgoingPanel').isHidden(), true);
   await tagPage.locator('#fileFilter').fill('ㄱㅅ');

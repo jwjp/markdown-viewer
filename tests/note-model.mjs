@@ -34,5 +34,16 @@ for (const links of fixtures.links) {
 
 assert.equal(NoteModel.noteExcerpt('# Title\n\nHello preview.\n\n## Later\n\nAfter the heading.\n', 'Later'), 'After the heading.');
 assert.equal(NoteModel.noteExcerpt('# Title\n\nHello preview.\n', ''), 'Title Hello preview.');
+assert.equal(
+  NoteModel.embedSection('# Title\n\nIntro\n\n## Later\n\nAfterwards.\n\n## Next\n\nMore.\n', 'Later'),
+  '## Later\n\nAfterwards.\n'
+);
+assert.equal(NoteModel.embedSection('# Hello World\n\nBody\n', 'hello-world'), '# Hello World\n\nBody\n');
+assert.equal(NoteModel.embedSection('# Title\n\nIntro\n', ''), '# Title\n\nIntro\n');
+assert.equal(NoteModel.embedSection('# Title\n\n## Later\n\nHi\n', 'missing'), '');
+const longEmbed = Array.from({ length: 90 }, (_, index) => `line ${index}`).join('\n');
+const cappedEmbed = NoteModel.embedSection(longEmbed, '');
+assert.equal(cappedEmbed.endsWith('\n…'), true);
+assert.equal(cappedEmbed.split('\n').length, 81);
 
 console.log(`Note model fixtures passed (${fixtures.notes.length} notes, ${fixtures.wiki.length} wiki targets, ${fixtures.links.length} link scans).`);

@@ -927,6 +927,26 @@ a {
   color: var(--muted);
   text-decoration: line-through;
 }
+.markdown-body .note-embed {
+  margin: 1.25em 0;
+  padding: 0.15em 0 0.15em 0.95em;
+  border-left: 3px solid var(--line);
+}
+.markdown-body .note-embed.missing {
+  color: var(--muted);
+}
+.markdown-body .note-embed-body > :first-child {
+  margin-top: 0;
+}
+.markdown-body .note-embed-body > :last-child {
+  margin-bottom: 0;
+}
+.markdown-body .note-embed-open {
+  display: inline-block;
+  margin-top: 0.45em;
+  color: var(--muted);
+  font-size: 0.86em;
+}
 .markdown-body .footnotes {
   margin-top: 2.2em;
   border-top: 1px solid var(--line);

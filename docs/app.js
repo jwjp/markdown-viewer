@@ -343,6 +343,38 @@
     const escape = markdown.utils.escapeHtml;
     return `<img data-local-src="${escape(source)}" alt="${escape(alt)}" loading="lazy">`;
   };
+  // A non-image ![[note]] or ![[note#heading]] is an embed. Images stay with wiki_image.
+  // Nested embeds stay wiki links so a note cannot pull another note in again.
+  markdown.inline.ruler.before('wiki_image', 'wiki_embed', (state, silent) => {
+    if (state.env?.embedDepth) return false;
+    const max = state.posMax;
+    if (state.src.charCodeAt(state.pos) !== 0x21) return false;
+    if (state.pos + 2 >= max || state.src.charCodeAt(state.pos + 1) !== 0x5B || state.src.charCodeAt(state.pos + 2) !== 0x5B) return false;
+    let end = state.pos + 3;
+    while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
+      if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
+      end += 1;
+    }
+    if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
+    const raw = state.src.slice(state.pos + 3, end);
+    const pipe = raw.indexOf('|');
+    const target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
+    const filePart = target.split('#')[0].trim();
+    if (!filePart || NoteModel.isImageFile(filePart)) return false;
+    let label = (pipe === -1 ? target : raw.slice(pipe + 1)).trim();
+    if (!label) label = target;
+    if (!silent) {
+      const token = state.push('wiki_embed', '', 0);
+      token.meta = { target, label };
+    }
+    state.pos = end + 2;
+    return true;
+  });
+  markdown.renderer.rules.wiki_embed = (tokens, index) => {
+    const { target, label } = tokens[index].meta;
+    const escape = markdown.utils.escapeHtml;
+    return `<aside class="note-embed" data-embed="${escape(target)}"><a class="wiki-link" data-wiki="${escape(target)}" href="#">${escape(label)}</a></aside>`;
+  };
   markdown.renderer.rules.wiki_link = (tokens, index) => {
     const { target, label } = tokens[index].meta;
     const escape = markdown.utils.escapeHtml;
@@ -574,9 +606,13 @@
     spyTimer = setTimeout(() => { spyPaused = false; }, 700);
   }
 
+  function outlineHeadings() {
+    return [...$('preview').querySelectorAll('h1,h2,h3,h4,h5,h6')].filter((heading) => !heading.closest('.note-embed'));
+  }
+
   function updateScrollSpy() {
     if (spyPaused || mode !== 'preview' || $('reader').hidden) return;
-    const headings = [...$('preview').querySelectorAll('h1,h2,h3,h4,h5,h6')];
+    const headings = outlineHeadings();
     if (!headings.length) return;
     const line = $('documentScroller').getBoundingClientRect().top + 56;
     let current = headings[0];
@@ -592,7 +628,7 @@
   function buildOutline() {
     const list = $('outlineList');
     list.replaceChildren();
-    const headings = [...$('preview').querySelectorAll('h1,h2,h3,h4,h5,h6')];
+    const headings = outlineHeadings();
     const seen = new Map();
     if (!headings.length) {
       const empty = document.createElement('span');
@@ -638,27 +674,114 @@
     objectUrls = [];
   }
 
-  async function loadImages(version) {
-    for (const image of $('preview').querySelectorAll('img[data-local-src]')) {
+  async function loadImages(version, root = $('preview')) {
+    for (const image of root.querySelectorAll('img[data-local-src]')) {
       if (version !== renderVersion) return;
       const source = image.dataset.localSrc;
+      const embedded = image.dataset.localDoc || '';
       try {
-        if (desktop && documentData.path) {
+        if (desktop) {
+          const documentPath = embedded || documentData?.path;
+          if (!documentPath) throw new Error('unavailable');
           image.src = await invoke('read_relative_image', {
-            documentPath: documentData.path,
+            documentPath,
             imagePath: decodeURIComponent(source.split(/[?#]/)[0])
           });
-        } else if (documentData.webDir) {
-          const file = await readWebImage(documentData.webDir, source);
+        } else {
+          const dir = embedded
+            ? libraryFiles.find((file) => String(file.relative || '').replace(/\\/g, '/') === embedded.replace(/\\/g, '/'))?.parent
+            : documentData?.webDir;
+          if (!dir) throw new Error('unavailable');
+          const file = await readWebImage(dir, source);
           const url = URL.createObjectURL(file);
           objectUrls.push(url);
           image.src = url;
-        } else {
-          throw new Error('unavailable');
         }
       } catch {
         image.replaceWith(document.createTextNode(image.alt || t('imageUnavailable')));
       }
+    }
+  }
+
+  async function textForEmbed(file) {
+    if (documentData && ((file.path && documentData.path === file.path) || (file.relative && documentData.webRelative && String(file.relative).replace(/\\/g, '/') === String(documentData.webRelative).replace(/\\/g, '/')))) {
+      return documentData.text || '';
+    }
+    if (file.handle) {
+      const blob = await file.handle.getFile();
+      validateName(blob.name, blob.size);
+      return decodeBytes(await blob.arrayBuffer()).replace(/^\uFEFF/, '');
+    }
+    if (desktop && file.path) {
+      const data = await invoke('read_document', { path: file.path });
+      return data?.text || '';
+    }
+    return '';
+  }
+
+  async function fillEmbed(embed, version) {
+    const raw = embed.dataset.embed || '';
+    const hashAt = raw.indexOf('#');
+    const filePart = (hashAt === -1 ? raw : raw.slice(0, hashAt)).trim();
+    let heading = hashAt === -1 ? '' : raw.slice(hashAt + 1).trim();
+    try { heading = decodeURIComponent(heading); } catch { /* Keep the raw fragment. */ }
+    const file = filePart && libraryFiles.length ? findLibraryFile(filePart) : null;
+    const markMissing = () => {
+      embed.classList.add('missing');
+      embed.querySelector('a.wiki-link')?.classList.add('wiki-missing');
+    };
+    if (!file) {
+      markMissing();
+      return;
+    }
+    let text = '';
+    try {
+      text = await textForEmbed(file);
+    } catch {
+      text = '';
+    }
+    if (version !== renderVersion) return;
+    const section = NoteModel.embedSection(text, heading);
+    if (heading && !section) {
+      markMissing();
+      return;
+    }
+    const env = { footnotes: new Map(), footnoteOrder: new Map(), embedDepth: 1 };
+    const safe = DOMPurify.sanitize(markdown.render(section || '', env), {
+      USE_PROFILES: { html: true },
+      FORBID_ATTR: ['style'],
+      RETURN_DOM_FRAGMENT: true
+    });
+    if (version !== renderVersion) return;
+    const body = document.createElement('div');
+    body.className = 'note-embed-body';
+    body.append(safe);
+    const docAttr = file.path || String(file.relative || '').replace(/\\/g, '/');
+    if (docAttr) {
+      for (const image of body.querySelectorAll('img[data-local-src]')) image.dataset.localDoc = docAttr;
+    }
+    const link = document.createElement('a');
+    link.className = 'wiki-link note-embed-open';
+    link.dataset.wiki = raw;
+    link.href = '#';
+    link.textContent = fileLabel(file);
+    embed.replaceChildren(body, link);
+    renderMath(body);
+    localizeAlerts();
+    markWikiLinks();
+    await loadImages(version, body);
+  }
+
+  async function loadEmbeds(version) {
+    const embeds = [...$('preview').querySelectorAll('aside.note-embed[data-embed]')];
+    for (const embed of embeds) {
+      if (version !== renderVersion) return;
+      await fillEmbed(embed, version);
+    }
+    if (version !== renderVersion) return;
+    if (embeds.length) buildOutline();
+    for (const embed of embeds) {
+      if (embed.isConnected) embed.dataset.ready = 'true';
     }
   }
 
@@ -797,6 +920,7 @@
     setMode(mode);
     keepSearchScroll = false;
     loadImages(version);
+    loadEmbeds(version);
     syncOpenTitle(data);
     refreshBacklinks();
     renderOutgoing();
@@ -1461,9 +1585,10 @@
   function scrollToHash(slug) {
     let decoded = slug;
     try { decoded = decodeURIComponent(slug); } catch { /* Keep the raw fragment. */ }
-    const headings = [...$('preview').querySelectorAll('h1,h2,h3,h4,h5,h6')];
-    const heading = document.getElementById(decoded)
-      || headings.find((item) => item.id === decoded || slugify(item.textContent) === decoded || slugify(item.textContent) === slugify(decoded));
+    const headings = outlineHeadings();
+    let heading = document.getElementById(decoded);
+    if (heading?.closest('.note-embed')) heading = null;
+    heading = heading || headings.find((item) => item.id === decoded || slugify(item.textContent) === decoded || slugify(item.textContent) === slugify(decoded));
     if (!heading) return false;
     pauseSpy();
     heading.scrollIntoView({ behavior: 'auto', block: 'start' });

@@ -1,5 +1,6 @@
-// Note titles, tags, aliases, and wiki targets. Rust in src-tauri/src/lib.rs
-// follows the same rules. Both sides are checked against tests/fixtures/note-model.json.
+// Note titles, tags, aliases, wiki targets, and embeddable sections. Rust in
+// src-tauri/src/lib.rs follows the same title, tag, alias, and wiki rules.
+// Both sides are checked against tests/fixtures/note-model.json.
 (function (root) {
   'use strict';
 
@@ -301,6 +302,58 @@
     return start === -1 ? '' : lines.slice(start).join('\n');
   }
 
+  function slugify(value) {
+    const slug = String(value || '').trim().toLocaleLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, '')
+      .replace(/\s+/g, '-');
+    return slug || 'section';
+  }
+
+  function sameHeading(title, wanted) {
+    if (title.toLocaleLowerCase() === wanted.toLocaleLowerCase()) return true;
+    const slug = slugify(title);
+    return slug === slugify(wanted) || slug === wanted.trim().toLocaleLowerCase();
+  }
+
+  function capEmbed(slice) {
+    const lines = String(slice || '').split(/\r?\n/);
+    const cutLines = lines.length > 80;
+    let capped = lines.slice(0, 80).join('\n');
+    const chars = [...capped];
+    if (chars.length > 4000) return `${chars.slice(0, 3999).join('')}…`;
+    if (cutLines) return `${capped}\n…`;
+    return capped;
+  }
+
+  // The heading line is included. A missing heading returns an empty string.
+  function embedSection(text, heading) {
+    const body = previewDocument(text).body;
+    const wanted = String(heading || '').trim();
+    if (!wanted) return capEmbed(body);
+    const lines = String(body || '').split(/\r?\n/);
+    let start = -1;
+    let level = 0;
+    let end = lines.length;
+    for (let index = 0; index < lines.length; index += 1) {
+      const atx = /^( {0,3})(#{1,6})[ \t]+(.*)$/.exec(lines[index]);
+      if (!atx) continue;
+      const title = atx[3].trim().replace(/\s+#+\s*$/, '').trim();
+      if (start === -1) {
+        if (title && sameHeading(title, wanted)) {
+          start = index;
+          level = atx[2].length;
+        }
+        continue;
+      }
+      if (atx[2].length <= level) {
+        end = index;
+        break;
+      }
+    }
+    if (start === -1) return '';
+    return capEmbed(lines.slice(start, end).join('\n'));
+  }
+
   function noteExcerpt(text, heading) {
     const preview = previewDocument(text);
     const section = sectionBody(preview.body, heading);
@@ -325,6 +378,7 @@
     findLibraryFile,
     isImageFile,
     wikiFileTargets,
-    noteExcerpt
+    noteExcerpt,
+    embedSection
   };
 })(globalThis);
