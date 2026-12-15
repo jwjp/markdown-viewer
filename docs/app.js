@@ -39,6 +39,8 @@
       recent: 'Recent files', returnToDocument: 'Return to document', emptyFolder: 'That folder has no Markdown files.',
       libraryTruncated: 'Showing the first 500 Markdown files.',
       filterFiles: 'Filter files', filterTags: 'Filter by tag', searching: 'Searching…', noFileHits: 'No matches in this folder',
+      quickJump: 'Jump', quickSwitch: 'Open a note', quickSwitchHint: 'Open a note (Ctrl+K)',
+      quickSwitchPlaceholder: 'Title, file, or tag', quickSwitchEmpty: 'No matching notes',
       missingNote: 'That note is not in this folder.', footnoteBack: 'Back to reference',
       backlinks: 'Linked from',
       previousMatch: 'Previous match', nextMatch: 'Next match',
@@ -64,6 +66,8 @@
       recent: '최근 파일', returnToDocument: '문서로 돌아가기', emptyFolder: '이 폴더에는 마크다운 파일이 없습니다.',
       libraryTruncated: '앞부분 500개의 마크다운 파일만 표시합니다.',
       filterFiles: '파일 필터', filterTags: '태그로 거르기', searching: '검색 중…', noFileHits: '폴더에서 찾지 못했습니다',
+      quickJump: '이동', quickSwitch: '노트 열기', quickSwitchHint: '노트 열기 (Ctrl+K)',
+      quickSwitchPlaceholder: '제목, 파일, 태그', quickSwitchEmpty: '일치하는 노트가 없습니다',
       missingNote: '이 폴더에서 노트를 찾지 못했습니다.', footnoteBack: '본문으로 돌아가기',
       backlinks: '연결된 노트',
       previousMatch: '이전 검색 결과', nextMatch: '다음 검색 결과',
@@ -110,6 +114,9 @@
   let backlinkToken = 0;
   let fileComposing = false;
   let folderHits = null;
+  let quickIndex = 0;
+  let quickItems = [];
+  let quickComposing = false;
   const noteMeta = (text) => NoteModel.noteMeta(text);
 
   const markdown = window.markdownit({ html: false, linkify: true, typographer: false });
@@ -396,6 +403,8 @@
     $('searchInput').setAttribute('aria-label', t('search'));
     $('fileFilter').setAttribute('aria-label', t('filterFiles'));
     $('tagList').setAttribute('aria-label', t('filterTags'));
+    $('quickSwitchInput').setAttribute('aria-label', t('quickSwitch'));
+    if (!$('quickSwitch').hidden) renderQuickSwitch();
     if (folderHits) renderFileHits(folderHits);
     if (documentData) {
       buildOutline();
@@ -1350,18 +1359,40 @@
     showToast(t('missingNote'));
   }
 
+  const CHOSEONG = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+
+  function choseongOf(text) {
+    let out = '';
+    for (const ch of String(text || '')) {
+      const code = ch.codePointAt(0);
+      if (code >= 0xAC00 && code <= 0xD7A3) out += CHOSEONG[Math.floor((code - 0xAC00) / 588)];
+      else out += ch.toLocaleLowerCase();
+    }
+    return out;
+  }
+
+  function fieldMatch(query, fields) {
+    const needle = String(query || '').trim().toLocaleLowerCase();
+    if (!needle) return true;
+    const hay = fields.filter(Boolean).join('\n');
+    if (hay.toLocaleLowerCase().includes(needle)) return true;
+    return /^[ㄱ-ㅎ]+$/.test(String(query).trim()) && choseongOf(hay).includes(String(query).trim());
+  }
+
   function applyFileFilter() {
-    const query = $('fileFilter').value.trim().toLocaleLowerCase();
+    const query = $('fileFilter').value.trim();
     const tag = activeTag.toLocaleLowerCase();
     const filtering = Boolean(query || tag);
     const matchedFolders = new Set();
     for (const button of $('fileList').querySelectorAll('.file-link')) {
-      const name = (button.dataset.name || '').toLocaleLowerCase();
-      const title = (button.dataset.title || button.textContent).toLocaleLowerCase();
-      const relative = (button.dataset.relative || '').toLocaleLowerCase();
-      const tags = (button.dataset.tags || '').split('\n').filter(Boolean).map((item) => item.toLocaleLowerCase());
-      const textMatch = !query || title.includes(query) || name.includes(query) || relative.includes(query) || tags.some((item) => item.includes(query));
-      const tagMatch = !tag || tags.includes(tag);
+      const tags = (button.dataset.tags || '').split('\n').filter(Boolean);
+      const textMatch = fieldMatch(query, [
+        button.dataset.title,
+        button.dataset.name,
+        button.dataset.relative,
+        ...tags
+      ]);
+      const tagMatch = !tag || tags.some((item) => item.toLocaleLowerCase() === tag);
       const folders = ancestorFolders(button.dataset.relative || '');
       const collapsed = !filtering && folders.some((path) => collapsedFolders.has(path));
       const matches = textMatch && tagMatch;
@@ -1376,6 +1407,102 @@
       folder.classList.toggle('collapsed', !expanded);
       folder.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     }
+  }
+
+  function quickCandidates() {
+    if (libraryFiles.length) {
+      return libraryFiles.map((file) => ({
+        kind: 'library',
+        file,
+        label: fileLabel(file),
+        detail: file.relative || file.name || '',
+        tags: file.tags || []
+      }));
+    }
+    return readRecent().map((item) => ({
+      kind: 'recent',
+      recent: item,
+      label: item.name,
+      detail: item.path,
+      tags: []
+    }));
+  }
+
+  function renderQuickSwitch() {
+    const query = $('quickSwitchInput').value;
+    const needle = query.trim().toLocaleLowerCase();
+    const rank = (item) => {
+      const label = item.label.toLocaleLowerCase();
+      if (needle && label.startsWith(needle)) return 0;
+      if (needle && label.includes(needle)) return 1;
+      return 2;
+    };
+    quickItems = quickCandidates()
+      .filter((item) => fieldMatch(query, [item.label, item.detail, ...item.tags]))
+      .sort((left, right) => rank(left) - rank(right) || left.label.localeCompare(right.label, undefined, { sensitivity: 'base' }))
+      .slice(0, 40);
+    if (quickIndex >= quickItems.length) quickIndex = Math.max(0, quickItems.length - 1);
+    const list = $('quickSwitchList');
+    list.replaceChildren();
+    const empty = $('quickSwitchEmpty');
+    empty.hidden = quickItems.length > 0;
+    empty.textContent = t('quickSwitchEmpty');
+    quickItems.forEach((item, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'quick-option';
+      button.setAttribute('role', 'option');
+      const label = document.createElement('span');
+      label.className = 'quick-label';
+      label.textContent = item.label;
+      button.append(label);
+      if (item.detail && item.detail !== item.label) {
+        const detail = document.createElement('span');
+        detail.className = 'quick-detail';
+        detail.textContent = item.detail;
+        button.append(detail);
+      }
+      button.addEventListener('mouseenter', () => {
+        quickIndex = index;
+        highlightQuick();
+      });
+      button.addEventListener('click', () => { chooseQuick(index); });
+      list.append(button);
+    });
+    highlightQuick();
+  }
+
+  function highlightQuick() {
+    const options = [...$('quickSwitchList').querySelectorAll('.quick-option')];
+    options.forEach((option, index) => {
+      const selected = index === quickIndex;
+      option.classList.toggle('selected', selected);
+      option.setAttribute('aria-selected', selected ? 'true' : 'false');
+      if (selected) option.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function openQuickSwitch() {
+    $('quickSwitch').hidden = false;
+    $('quickSwitchInput').value = '';
+    quickIndex = 0;
+    renderQuickSwitch();
+    $('quickSwitchInput').focus();
+  }
+
+  function closeQuickSwitch() {
+    $('quickSwitch').hidden = true;
+    $('quickSwitchInput').value = '';
+    quickItems = [];
+    quickIndex = 0;
+  }
+
+  async function chooseQuick(index) {
+    const item = quickItems[index];
+    if (!item) return;
+    closeQuickSwitch();
+    if (item.kind === 'library') await openLibraryFile(item.file);
+    else if (item.recent?.path && desktop) await openPath(item.recent.path);
   }
 
   function clearFileHits() {
@@ -1980,6 +2107,32 @@
     const next = items[index + (event.key === 'ArrowDown' ? 1 : -1)];
     if (next) next.focus();
   });
+  $('quickSwitchButton').addEventListener('click', openQuickSwitch);
+  $('quickSwitch').addEventListener('mousedown', (event) => {
+    if (event.target === $('quickSwitch')) closeQuickSwitch();
+  });
+  $('quickSwitchInput').addEventListener('compositionstart', () => { quickComposing = true; });
+  $('quickSwitchInput').addEventListener('compositionend', () => { quickComposing = false; renderQuickSwitch(); });
+  $('quickSwitchInput').addEventListener('input', () => { if (!quickComposing) { quickIndex = 0; renderQuickSwitch(); } });
+  $('quickSwitchInput').addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (!quickItems.length) return;
+      quickIndex = Math.min(quickItems.length - 1, quickIndex + 1);
+      highlightQuick();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      quickIndex = Math.max(0, quickIndex - 1);
+      highlightQuick();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      chooseQuick(quickIndex);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeQuickSwitch();
+    }
+  });
   $('documentScroller').addEventListener('scroll', () => {
     scheduleScrollSave();
     if (spyPaused) return;
@@ -1991,6 +2144,12 @@
       event.preventDefault();
       if (event.shiftKey) chooseFolder();
       else chooseFile();
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if ($('quickSwitch').hidden) openQuickSwitch();
+      else closeQuickSwitch();
+      return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && documentData && !$('reader').hidden) {
       event.preventDefault();
@@ -2005,6 +2164,11 @@
       }
       $('fileFilter').focus();
       $('fileFilter').select();
+    }
+    if (!$('quickSwitch').hidden && event.key === 'Escape') {
+      event.preventDefault();
+      closeQuickSwitch();
+      return;
     }
     if (event.altKey && event.key === 'ArrowLeft') { event.preventDefault(); goHistory(-1); }
     if (event.altKey && event.key === 'ArrowRight') { event.preventDefault(); goHistory(1); }

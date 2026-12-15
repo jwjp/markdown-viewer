@@ -306,7 +306,7 @@ Body text.
     localStorage.removeItem('markdown-viewer-folder');
     window.__TAURI__ = {
       core: {
-        invoke: async (command) => {
+        invoke: async (command, args) => {
           if (command === 'startup_open') {
             return {
               kind: 'directory',
@@ -317,6 +317,7 @@ Body text.
                   { name: 'readme.md', path: 'C:\\notes\\readme.md', relative: 'readme.md', title: 'Welcome', tags: ['work', 'home'] },
                   { name: 'plan.md', path: 'C:\\notes\\plan.md', relative: 'plan.md', title: 'Plan', tags: ['work'] },
                   { name: 'house.md', path: 'C:\\notes\\house.md', relative: 'house.md', title: 'House', tags: ['home'] },
+                  { name: 'search.md', path: 'C:\\notes\\search.md', relative: 'search.md', title: '검색', tags: [] },
                   { name: 'deep.md', path: 'C:\\notes\\notes\\deep.md', relative: 'notes/deep.md', title: 'Deep', tags: [] },
                   { name: 'leaf.md', path: 'C:\\notes\\notes\\sub\\leaf.md', relative: 'notes/sub/leaf.md', title: 'Leaf', tags: [] }
                 ]
@@ -332,6 +333,11 @@ Body text.
           if (command === 'backlinks') {
             return [{ path: 'C:\\notes\\plan.md', relative: 'plan.md', line: 2, snippet: 'See [[readme]]' }];
           }
+          if (command === 'read_document') {
+            const name = String(args?.path || '').split('\\').pop();
+            const titles = { 'readme.md': 'Welcome', 'plan.md': 'Plan', 'house.md': 'House', 'search.md': '검색' };
+            return { name, path: args.path, text: `# ${titles[name] || name}\n` };
+          }
           throw new Error(`Unexpected command: ${command}`);
         }
       }
@@ -343,7 +349,7 @@ Body text.
   await tagPage.locator('#tagList .tag-chip').first().waitFor();
   assert.deepEqual(await tagPage.locator('#tagList .tag-chip').allTextContents(), ['home', 'work']);
   const visibleNames = () => tagPage.locator('#fileList .file-link:visible').evaluateAll((buttons) => buttons.map((button) => button.dataset.name));
-  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'deep.md', 'leaf.md']);
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'search.md', 'deep.md', 'leaf.md']);
   await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).click();
   assert.equal(await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md']);
@@ -351,7 +357,7 @@ Body text.
   assert.deepEqual(await visibleNames(), ['plan.md']);
   await tagPage.locator('#fileFilter').fill('');
   await tagPage.locator('#tagList .tag-chip', { hasText: /^work$/ }).click();
-  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'deep.md', 'leaf.md']);
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'search.md', 'deep.md', 'leaf.md']);
   await tagPage.locator('#fileFilter').fill('home');
   assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
   await tagPage.locator('#fileFilter').fill('');
@@ -360,7 +366,22 @@ Body text.
   assert.equal(await tagPage.locator('#tagList .tag-chip', { hasText: /^home$/ }).getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
   await tagPage.locator('#documentFooter .tag-chip', { hasText: /^home$/ }).click();
-  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'deep.md', 'leaf.md']);
+  assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'search.md', 'deep.md', 'leaf.md']);
+  await tagPage.locator('#fileFilter').fill('ㄱㅅ');
+  assert.deepEqual(await visibleNames(), ['search.md']);
+  await tagPage.locator('#fileFilter').fill('');
+  await tagPage.locator('#quickSwitchButton').click();
+  await tagPage.locator('#quickSwitch').waitFor();
+  await tagPage.locator('#quickSwitchInput').fill('ㄱㅅ');
+  assert.equal(await tagPage.locator('.quick-option').count(), 1);
+  assert.equal(await tagPage.locator('.quick-label').textContent(), '검색');
+  await tagPage.locator('#quickSwitchInput').press('Enter');
+  await tagPage.locator('#preview h1', { hasText: '검색' }).waitFor();
+  assert.equal(await tagPage.locator('#quickSwitch').isHidden(), true);
+  await tagPage.keyboard.press('Control+k');
+  await tagPage.locator('#quickSwitchInput').waitFor();
+  await tagPage.keyboard.press('Escape');
+  assert.equal(await tagPage.locator('#quickSwitch').isHidden(), true);
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), 'Filter by tag');
   const notesFolder = tagPage.locator('#fileList .folder-link', { hasText: /^notes$/ });
   const subFolder = tagPage.locator('#fileList .folder-link', { hasText: /^sub$/ });

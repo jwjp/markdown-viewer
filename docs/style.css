@@ -461,6 +461,100 @@ a {
 .files .outline-heading {
   padding-bottom: 8px;
 }
+.files-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.files-jump {
+  flex: none;
+  margin: 0 11px 0 0;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+}
+.quick-switch {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgba(20, 28, 40, 0.28);
+}
+.quick-switch-panel {
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(480px, 70vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.quick-switch-heading {
+  padding: 12px 14px 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+#quickSwitchInput {
+  height: 44px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0 14px;
+  background: transparent;
+  color: var(--text);
+}
+#quickSwitchInput:focus {
+  outline: none;
+}
+#quickSwitchList {
+  overflow: auto;
+  padding: 6px;
+}
+.quick-option {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.quick-option.selected {
+  background: #e8eefb;
+  color: var(--blue);
+}
+.quick-label,
+.quick-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quick-detail {
+  color: var(--muted);
+  font-size: 11px;
+}
+.quick-option.selected .quick-detail {
+  color: inherit;
+  opacity: 0.8;
+}
+.quick-empty {
+  margin: 8px 14px 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
 .file-filter {
   width: calc(100% - 22px);
   margin: 0 11px 10px;
@@ -994,7 +1088,8 @@ html[data-theme="dark"] .file-link.active,
 html[data-theme="dark"] .folder-link:hover,
 html[data-theme="dark"] .file-hit:hover,
 html[data-theme="dark"] .tag-chip:hover,
-html[data-theme="dark"] .tag-chip.selected {
+html[data-theme="dark"] .tag-chip.selected,
+html[data-theme="dark"] .quick-option.selected {
   background: #2c3e5e;
 }
 html[data-theme="dark"] .alert-note { --alert: #9db7ff; }
@@ -1120,6 +1215,7 @@ html[data-theme="dark"] .update-banner {
   .sidebar,
   .drop-overlay,
   .toast,
+  .quick-switch,
   .document-footer,
   .code-bar {
     display: none !important;
