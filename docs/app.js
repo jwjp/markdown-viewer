@@ -1929,6 +1929,18 @@
     return null;
   }
 
+  const SEARCH_CHARS = 200000;
+  const INDEX_CHARS = 40000000;
+  const INDEX_FLOOR = 80000;
+
+  function indexedLimit(budget, filesLeft) {
+    if (!budget || !filesLeft) return 0;
+    const share = Math.floor(budget / filesLeft);
+    const floor = Math.min(share, INDEX_FLOOR);
+    const reserved = floor * (filesLeft - 1);
+    return Math.min(Math.max(budget - reserved, Math.min(floor, budget)), SEARCH_CHARS);
+  }
+
   async function libraryFileText(file) {
     if (!file?.handle) return null;
     const blob = await file.handle.getFile();
@@ -1936,8 +1948,9 @@
     if (file.searchStamp === stamp && Object.hasOwn(file, 'searchText')) return file.searchText;
     let text = null;
     if (blob.size <= 10 * 1024 * 1024) {
-      const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 512 * 1024)).arrayBuffer());
+      const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 1024 * 1024)).arrayBuffer());
       text = decodeSearchBytes(bytes);
+      if (text && text.length > SEARCH_CHARS) text = text.slice(0, SEARCH_CHARS);
     }
     file.searchStamp = stamp;
     file.searchText = text;
@@ -1945,7 +1958,7 @@
   }
 
   function hitsInText(text, query) {
-    const chars = Array.from(text.slice(0, 80000));
+    const chars = Array.from(text);
     const folded = [];
     for (let index = 0; index < chars.length; index += 1) {
       for (const lower of chars[index].toLocaleLowerCase()) folded.push({ index, char: lower });
@@ -1953,7 +1966,7 @@
     const needle = [...query.toLocaleLowerCase()];
     const matches = [];
     let cursor = 0;
-    while (matches.length < 3 && cursor + needle.length <= folded.length) {
+    while (matches.length < 5 && cursor + needle.length <= folded.length) {
       let matched = true;
       for (let offset = 0; offset < needle.length; offset += 1) {
         if (folded[cursor + offset].char !== needle[offset]) {
@@ -1998,13 +2011,19 @@
 
   async function searchWebLibrary(query) {
     const hits = [];
-    for (const file of libraryFiles) {
-      if (hits.length >= 40) break;
-      const text = await libraryFileText(file);
-      if (!text) continue;
+    let budget = INDEX_CHARS;
+    const count = libraryFiles.length;
+    for (let index = 0; index < libraryFiles.length; index += 1) {
+      if (hits.length >= 80) break;
+      const file = libraryFiles[index];
+      const full = await libraryFileText(file);
+      if (!full) continue;
+      const limit = indexedLimit(budget, count - index);
+      const text = full.length > limit ? full.slice(0, limit) : full;
+      budget = Math.max(0, budget - text.length);
       for (const match of hitsInText(text, query)) {
         hits.push({ path: file.path || '', relative: file.relative, line: match.line, snippet: match.snippet, file });
-        if (hits.length >= 40) break;
+        if (hits.length >= 80) break;
       }
     }
     return hits;

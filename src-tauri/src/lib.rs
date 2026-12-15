@@ -19,11 +19,16 @@ const MAX_DOCUMENT_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LIBRARY_FILES: usize = 500;
 const MAX_LIBRARY_DEPTH: u32 = 8;
-const MAX_SEARCH_HITS: usize = 40;
+const MAX_SEARCH_HITS: usize = 80;
 const MAX_BACKLINKS: usize = 40;
-const MAX_HITS_PER_FILE: usize = 3;
-const MAX_SEARCH_CHARS: usize = 80_000;
-const MAX_SEARCH_PREFIX: u64 = 512 * 1024;
+const MAX_HITS_PER_FILE: usize = 5;
+/// Characters kept from one note when the folder budget allows it.
+const MAX_SEARCH_CHARS: usize = 200_000;
+/// Characters kept from one note even in a large folder, until the index budget is spent.
+const MIN_INDEXED_CHARS: usize = 80_000;
+/// Characters stored for the whole folder. This caps the in-memory search index.
+const MAX_INDEX_CHARS: usize = 40_000_000;
+const MAX_SEARCH_PREFIX: u64 = 1024 * 1024;
 const MAX_PEEK_BYTES: u64 = 48 * 1024;
 const MAX_NOTE_TAGS: usize = 24;
 const MAX_TAG_CHARS: usize = 48;
@@ -351,13 +356,21 @@ fn with_folder_index<T>(
     if !current {
         let mut files = Vec::with_capacity(paths.len());
         let mut texts = Vec::with_capacity(paths.len());
-        for path in &paths {
+        let mut budget = MAX_INDEX_CHARS;
+        let count = paths.len();
+        for (index, path) in paths.iter().enumerate() {
             cache.reads.fetch_add(1, Ordering::Relaxed);
             let text = read_search_text(path);
             let (title, tags, aliases) = text.as_deref().map(note_meta).unwrap_or_else(|| {
                 (String::new(), Vec::new(), Vec::new())
             });
-            texts.push(text);
+            let stored = text.map(|value| {
+                let limit = indexed_limit(budget, count.saturating_sub(index));
+                let kept = take_chars(value, limit);
+                budget = budget.saturating_sub(kept.chars().count());
+                kept
+            });
+            texts.push(stored);
             files.push(library_file(&root, path, title, tags, aliases));
         }
         let root_name = root.to_string_lossy().into_owned();
@@ -697,6 +710,26 @@ fn setext_heading(line: &str, underline: &str) -> Option<String> {
         return Some(clean_title(text));
     }
     None
+}
+
+fn indexed_limit(budget: usize, files_left: usize) -> usize {
+    if budget == 0 || files_left == 0 {
+        return 0;
+    }
+    let share = budget / files_left;
+    let floor = share.min(MIN_INDEXED_CHARS);
+    let reserved = floor.saturating_mul(files_left.saturating_sub(1));
+    budget
+        .saturating_sub(reserved)
+        .max(floor.min(budget))
+        .min(MAX_SEARCH_CHARS)
+}
+
+fn take_chars(text: String, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text;
+    }
+    text.chars().take(limit).collect()
 }
 
 fn read_search_text(path: &Path) -> Option<String> {
@@ -1459,7 +1492,7 @@ mod tests {
         fs::write(dir.join("node_modules").join("skip.md"), "Token hidden").unwrap();
 
         let hits = search_in_library(&dir, "TOKEN", &TextCache::default()).unwrap();
-        assert_eq!(hits.len(), 3);
+        assert_eq!(hits.len(), 4);
         assert!(hits.iter().all(|hit| hit.relative == "a.md"));
         assert_eq!(hits[0].line, 1);
         assert_eq!(hits[1].line, 2);
@@ -1702,6 +1735,26 @@ mod tests {
         let next = note_stamp(path.to_string_lossy().into_owned()).unwrap();
         assert_eq!(next.len, 6);
         assert!(note_stamp(dir.join("missing.md").to_string_lossy().into_owned()).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn search_keeps_five_matches_and_reads_past_eighty_thousand_characters() {
+        let dir = scratch_dir();
+        let mut repeated = String::new();
+        for _ in 0..8 {
+            repeated.push_str("token here\n");
+        }
+        fs::write(dir.join("many.md"), repeated).unwrap();
+        let hits = search_in_library(&dir, "token", &TextCache::default()).unwrap();
+        assert_eq!(hits.len(), 5);
+
+        let mut long = "a\n".repeat(90_000);
+        long.push_str("unique-late-token\n");
+        fs::write(dir.join("long.md"), long).unwrap();
+        let late = search_in_library(&dir, "unique-late-token", &TextCache::default()).unwrap();
+        assert_eq!(late.len(), 1);
+        assert!(late[0].line > 80_000, "line {}", late[0].line);
         let _ = fs::remove_dir_all(dir);
     }
 
