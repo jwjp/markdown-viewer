@@ -325,7 +325,7 @@ Body text.
               document: {
                 name: 'readme.md',
                 path: 'C:\\notes\\readme.md',
-                text: '---\ntitle: Welcome\ntags: [work, home]\n---\n\n# Welcome\n'
+                text: '---\ntitle: Welcome\ntags: [work, home]\n---\n\n# Welcome\n\nSee [[Plan#Later]].\n'
               }
             };
           }
@@ -333,9 +333,15 @@ Body text.
           if (command === 'backlinks') {
             return [{ path: 'C:\\notes\\plan.md', relative: 'plan.md', line: 2, snippet: 'See [[readme]]' }];
           }
+          if (command === 'read_note_prefix') {
+            return '# Plan\n\nThe plan starts here.\n\n## Later\n\nAfterwards.\n';
+          }
           if (command === 'read_document') {
             const name = String(args?.path || '').split('\\').pop();
-            const titles = { 'readme.md': 'Welcome', 'plan.md': 'Plan', 'house.md': 'House', 'search.md': '검색' };
+            if (name === 'plan.md') {
+              return { name, path: args.path, text: '# Plan\n\nThe plan starts here.\n\n## Later\n\nAfterwards.\n' };
+            }
+            const titles = { 'readme.md': 'Welcome', 'house.md': 'House', 'search.md': '검색' };
             return { name, path: args.path, text: `# ${titles[name] || name}\n` };
           }
           throw new Error(`Unexpected command: ${command}`);
@@ -367,6 +373,12 @@ Body text.
   assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
   await tagPage.locator('#documentFooter .tag-chip', { hasText: /^home$/ }).click();
   assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'search.md', 'deep.md', 'leaf.md']);
+  await tagPage.locator('#preview a.wiki-link', { hasText: 'Plan' }).hover();
+  await tagPage.locator('#peekTitle', { hasText: 'Plan' }).waitFor();
+  assert.match(await tagPage.locator('#peekExcerpt').textContent(), /Afterwards/);
+  assert.equal(await tagPage.locator('#peekPath').textContent(), 'plan.md');
+  await tagPage.locator('#peekOpen').click();
+  await tagPage.locator('#preview h2', { hasText: 'Later' }).waitFor();
   await tagPage.locator('#fileFilter').fill('ㄱㅅ');
   assert.deepEqual(await visibleNames(), ['search.md']);
   await tagPage.locator('#fileFilter').fill('');

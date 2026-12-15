@@ -266,11 +266,52 @@
     return found;
   }
 
+  function sectionBody(body, heading) {
+    const wanted = String(heading || '').trim().toLocaleLowerCase();
+    if (!wanted) return '';
+    const lines = String(body || '').split(/\r?\n/);
+    let start = -1;
+    let level = 0;
+    for (let index = 0; index < lines.length; index += 1) {
+      const atx = /^( {0,3})(#{1,6})[ \t]+(.*)$/.exec(lines[index]);
+      if (!atx) continue;
+      const title = atx[3].trim().replace(/\s+#+\s*$/, '').trim();
+      if (start === -1) {
+        if (title.toLocaleLowerCase() === wanted) {
+          start = index + 1;
+          level = atx[2].length;
+        }
+        continue;
+      }
+      if (atx[2].length <= level) return lines.slice(start, index).join('\n');
+    }
+    return start === -1 ? '' : lines.slice(start).join('\n');
+  }
+
+  function noteExcerpt(text, heading) {
+    const preview = previewDocument(text);
+    const section = sectionBody(preview.body, heading);
+    const source = section || preview.body || '';
+    const plain = source
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/`[^`]*`/g, ' ')
+      .replace(/!\[[^\]]*]\([^)]*\)/g, ' ')
+      .replace(/\[[^\]]*]\([^)]*\)/g, ' ')
+      .replace(/^#{1,6}[ \t]+/gm, '')
+      .replace(/[*_~>#-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const chars = [...plain];
+    if (chars.length <= 220) return plain;
+    return `${chars.slice(0, 219).join('')}…`;
+  }
+
   root.NoteModel = {
     noteMeta,
     previewDocument,
     findLibraryFile,
     isImageFile,
-    wikiFileTargets
+    wikiFileTargets,
+    noteExcerpt
   };
 })(globalThis);

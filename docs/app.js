@@ -41,6 +41,7 @@
       filterFiles: 'Filter files', filterTags: 'Filter by tag', searching: 'Searching…', noFileHits: 'No matches in this folder',
       quickJump: 'Jump', quickSwitch: 'Open a note', quickSwitchHint: 'Open a note (Ctrl+K)',
       quickSwitchPlaceholder: 'Title, file, or tag', quickSwitchEmpty: 'No matching notes',
+      peekOpen: 'Open this note',
       missingNote: 'That note is not in this folder.', footnoteBack: 'Back to reference',
       backlinks: 'Linked from',
       previousMatch: 'Previous match', nextMatch: 'Next match',
@@ -68,6 +69,7 @@
       filterFiles: '파일 필터', filterTags: '태그로 거르기', searching: '검색 중…', noFileHits: '폴더에서 찾지 못했습니다',
       quickJump: '이동', quickSwitch: '노트 열기', quickSwitchHint: '노트 열기 (Ctrl+K)',
       quickSwitchPlaceholder: '제목, 파일, 태그', quickSwitchEmpty: '일치하는 노트가 없습니다',
+      peekOpen: '이 노트 열기',
       missingNote: '이 폴더에서 노트를 찾지 못했습니다.', footnoteBack: '본문으로 돌아가기',
       backlinks: '연결된 노트',
       previousMatch: '이전 검색 결과', nextMatch: '다음 검색 결과',
@@ -117,6 +119,11 @@
   let quickIndex = 0;
   let quickItems = [];
   let quickComposing = false;
+  let peekTimer = 0;
+  let peekHideTimer = 0;
+  let peekToken = 0;
+  let peekFile = null;
+  let peekHash = '';
   const noteMeta = (text) => NoteModel.noteMeta(text);
 
   const markdown = window.markdownit({ html: false, linkify: true, typographer: false });
@@ -1483,6 +1490,7 @@
   }
 
   function openQuickSwitch() {
+    hidePeek();
     $('quickSwitch').hidden = false;
     $('quickSwitchInput').value = '';
     quickIndex = 0;
@@ -1503,6 +1511,91 @@
     closeQuickSwitch();
     if (item.kind === 'library') await openLibraryFile(item.file);
     else if (item.recent?.path && desktop) await openPath(item.recent.path);
+  }
+
+  function hidePeek() {
+    clearTimeout(peekTimer);
+    clearTimeout(peekHideTimer);
+    peekToken += 1;
+    peekFile = null;
+    peekHash = '';
+    $('peek').hidden = true;
+  }
+
+  function linkPeek(anchor) {
+    if (!anchor || anchor.classList.contains('wiki-missing')) return null;
+    if ('wiki' in anchor.dataset) {
+      const raw = anchor.dataset.wiki || '';
+      const hashAt = raw.indexOf('#');
+      const filePart = (hashAt === -1 ? raw : raw.slice(0, hashAt)).trim();
+      const hash = hashAt === -1 ? '' : raw.slice(hashAt + 1).trim();
+      const file = filePart ? findLibraryFile(filePart) : currentLibraryFile();
+      return file ? { file, hash } : null;
+    }
+    const local = anchor.dataset.localHref;
+    if (!local) return null;
+    const path = decodeURIComponent(local.split(/[?#]/)[0]);
+    if (!/\.(md|markdown)$/i.test(path)) return null;
+    let hash = '';
+    const hashAt = local.indexOf('#');
+    if (hashAt !== -1) {
+      try { hash = decodeURIComponent(local.slice(hashAt + 1)); } catch { hash = local.slice(hashAt + 1); }
+    }
+    const file = findLibraryFile(path);
+    return file ? { file, hash } : null;
+  }
+
+  async function textForPeek(file) {
+    if (documentData && ((file.path && documentData.path === file.path) || (file.relative && documentData.webRelative === file.relative))) {
+      return documentData.text || '';
+    }
+    if (file.handle) return (await libraryFileText(file)) || '';
+    if (desktop && file.path) return invoke('read_note_prefix', { path: file.path });
+    return '';
+  }
+
+  function placePeek(anchor) {
+    const peek = $('peek');
+    const rect = anchor.getBoundingClientRect();
+    const box = peek.getBoundingClientRect();
+    let top = rect.bottom + 8;
+    if (top + box.height > window.innerHeight - 12) top = Math.max(12, rect.top - box.height - 8);
+    let left = Math.max(12, rect.left);
+    if (left + box.width > window.innerWidth - 12) left = Math.max(12, window.innerWidth - box.width - 12);
+    peek.style.top = `${top}px`;
+    peek.style.left = `${left}px`;
+  }
+
+  async function showPeek(anchor) {
+    const target = linkPeek(anchor);
+    if (!target) {
+      hidePeek();
+      return;
+    }
+    const token = ++peekToken;
+    peekFile = target.file;
+    peekHash = target.hash;
+    let text = '';
+    try {
+      text = (await textForPeek(target.file)) || '';
+    } catch {
+      text = '';
+    }
+    if (token !== peekToken) return;
+    const meta = noteMeta(text);
+    $('peekTitle').textContent = meta.title || fileLabel(target.file);
+    $('peekPath').textContent = target.file.relative || target.file.name || '';
+    $('peekExcerpt').textContent = NoteModel.noteExcerpt(text, target.hash);
+    $('peekOpen').title = t('peekOpen');
+    $('peekOpen').setAttribute('aria-label', t('peekOpen'));
+    $('peek').hidden = false;
+    placePeek(anchor);
+  }
+
+  function schedulePeek(anchor) {
+    clearTimeout(peekHideTimer);
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => { showPeek(anchor); }, 280);
   }
 
   function clearFileHits() {
@@ -2057,6 +2150,33 @@
   });
   $('previousButton').addEventListener('click', () => jumpToMark(markIndex - 1));
   $('nextButton').addEventListener('click', () => jumpToMark(markIndex + 1));
+  $('preview').addEventListener('mouseover', (event) => {
+    const link = event.target.closest('a.wiki-link, a[data-local-href]');
+    if (!link) return;
+    schedulePeek(link);
+  });
+  $('preview').addEventListener('mouseout', (event) => {
+    const link = event.target.closest('a.wiki-link, a[data-local-href]');
+    if (!link) return;
+    const next = event.relatedTarget;
+    if (next && ($('peek').contains(next) || link.contains(next))) return;
+    clearTimeout(peekTimer);
+    clearTimeout(peekHideTimer);
+    peekHideTimer = setTimeout(hidePeek, 180);
+  });
+  $('peek').addEventListener('mouseenter', () => clearTimeout(peekHideTimer));
+  $('peek').addEventListener('mouseleave', () => {
+    clearTimeout(peekHideTimer);
+    peekHideTimer = setTimeout(hidePeek, 180);
+  });
+  $('peekOpen').addEventListener('click', () => {
+    const file = peekFile;
+    const hash = peekHash;
+    hidePeek();
+    if (!file) return;
+    pendingHash = hash;
+    openLibraryFile(file);
+  });
   $('preview').addEventListener('click', (event) => {
     const copy = event.target.closest('.code-copy');
     if (copy) {
@@ -2134,6 +2254,7 @@
     }
   });
   $('documentScroller').addEventListener('scroll', () => {
+    hidePeek();
     scheduleScrollSave();
     if (spyPaused) return;
     cancelAnimationFrame(spyFrame);
@@ -2173,6 +2294,7 @@
     if (event.altKey && event.key === 'ArrowLeft') { event.preventDefault(); goHistory(-1); }
     if (event.altKey && event.key === 'ArrowRight') { event.preventDefault(); goHistory(1); }
     if (event.key === 'Escape') {
+      hidePeek();
       $('searchInput').blur();
       $('dropOverlay').hidden = true;
       if (matchMedia('(max-width: 800px)').matches) {

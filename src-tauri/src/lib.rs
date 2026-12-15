@@ -24,6 +24,7 @@ const MAX_BACKLINKS: usize = 40;
 const MAX_HITS_PER_FILE: usize = 3;
 const MAX_SEARCH_CHARS: usize = 80_000;
 const MAX_SEARCH_PREFIX: u64 = 512 * 1024;
+const MAX_PEEK_BYTES: u64 = 48 * 1024;
 const MAX_NOTE_TAGS: usize = 24;
 const MAX_TAG_CHARS: usize = 48;
 
@@ -1142,6 +1143,29 @@ fn read_document(path: String) -> Result<Document, String> {
     read_document_path(Path::new(&path))
 }
 
+/// A short prefix for link previews. The full note is read only when it is opened.
+#[tauri::command]
+fn read_note_prefix(path: String) -> Result<String, String> {
+    let path = Path::new(&path);
+    if !is_markdown(path) {
+        return Err("Choose a .md or .markdown file".into());
+    }
+    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES {
+        return Err("The document exceeds the 10 MB limit".into());
+    }
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PEEK_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_PEEK_BYTES {
+        decode_truncated(&bytes).ok_or_else(encoding_error)
+    } else {
+        decode_text(&bytes)
+    }
+}
+
 #[tauri::command]
 fn read_linked_document(document_path: String, link: String) -> Result<Document, String> {
     read_document_link(Path::new(&document_path), &link)
@@ -1240,6 +1264,7 @@ pub fn run() {
             startup_document,
             startup_open,
             read_document,
+            read_note_prefix,
             read_linked_document,
             list_markdown_files,
             search_library,

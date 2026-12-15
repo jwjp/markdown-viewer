@@ -555,6 +555,44 @@ a {
   color: var(--muted);
   font-size: 13px;
 }
+.peek {
+  position: fixed;
+  z-index: 35;
+  width: min(340px, calc(100vw - 24px));
+}
+.peek-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.peek-title,
+.peek-path,
+.peek-excerpt {
+  overflow: hidden;
+}
+.peek-title {
+  font-weight: 700;
+}
+.peek-path,
+.peek-excerpt {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.peek-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+}
 .file-filter {
   width: calc(100% - 22px);
   margin: 0 11px 10px;
@@ -1216,6 +1254,7 @@ html[data-theme="dark"] .update-banner {
   .drop-overlay,
   .toast,
   .quick-switch,
+  .peek,
   .document-footer,
   .code-bar {
     display: none !important;
