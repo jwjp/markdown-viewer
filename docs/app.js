@@ -35,7 +35,7 @@
       noMatches: 'No matches', imageUnavailable: 'Image unavailable', words: 'words', lines: 'lines',
       back: 'Back', forward: 'Forward', smaller: 'Smaller text', larger: 'Larger text',
       widthNarrow: 'Narrow width', widthNormal: 'Normal width', widthWide: 'Wide width', print: 'Print',
-      focus: 'Focus', focusExit: 'Show the bars', closeImage: 'Close image',
+      focus: 'Focus', focusExit: 'Show the bars', closeImage: 'Close image', previousImage: 'Previous image', nextImage: 'Next image',
       copyCode: 'Copy', copied: 'Copied', copyFailed: 'Could not copy the code.',
       recent: 'Recent files', returnToDocument: 'Return to document', emptyFolder: 'That folder has no Markdown files.',
       libraryTruncated: 'Showing the first 500 Markdown files.',
@@ -64,7 +64,7 @@
       noMatches: '검색 결과 없음', imageUnavailable: '이미지를 표시할 수 없음', words: '단어', lines: '줄',
       back: '뒤로', forward: '앞으로', smaller: '글자 작게', larger: '글자 크게',
       widthNarrow: '좁은 폭', widthNormal: '보통 폭', widthWide: '넓은 폭', print: '인쇄',
-      focus: '집중', focusExit: '막대 보기', closeImage: '이미지 닫기',
+      focus: '집중', focusExit: '막대 보기', closeImage: '이미지 닫기', previousImage: '이전 그림', nextImage: '다음 그림',
       copyCode: '복사', copied: '복사함', copyFailed: '코드를 복사하지 못했습니다.',
       recent: '최근 파일', returnToDocument: '문서로 돌아가기', emptyFolder: '이 폴더에는 마크다운 파일이 없습니다.',
       libraryTruncated: '앞부분 500개의 마크다운 파일만 표시합니다.',
@@ -272,6 +272,26 @@
     }
     return false;
   });
+  markdown.inline.ruler.after('backticks', 'note_highlight', (state, silent) => {
+    if (state.pos + 1 >= state.posMax) return false;
+    if (state.src.charCodeAt(state.pos) !== 0x3D || state.src.charCodeAt(state.pos + 1) !== 0x3D) return false;
+    if (state.pos + 2 < state.posMax && state.src.charCodeAt(state.pos + 2) === 0x3D) return false;
+    let end = state.pos + 2;
+    while (end + 1 < state.posMax && state.src.charCodeAt(end) !== 0x0A) {
+      if (state.src.charCodeAt(end) === 0x3D && state.src.charCodeAt(end + 1) === 0x3D && state.src.charCodeAt(end + 2) !== 0x3D) break;
+      end += 1;
+    }
+    if (end + 1 >= state.posMax || state.src.charCodeAt(end) !== 0x3D || state.src.charCodeAt(end + 1) !== 0x3D) return false;
+    const content = state.src.slice(state.pos + 2, end);
+    if (!content.trim()) return false;
+    if (!silent) {
+      const token = state.push('note_highlight', '', 0);
+      token.content = content;
+    }
+    state.pos = end + 2;
+    return true;
+  });
+  markdown.renderer.rules.note_highlight = (tokens, index) => `<span class="note-highlight">${markdown.utils.escapeHtml(tokens[index].content)}</span>`;
   markdown.inline.ruler.after('emphasis', 'footnote_ref', (state, silent) => {
     if (!state.env?.footnotes || state.src.charCodeAt(state.pos) !== 0x5B) return false;
     const match = /^\[\^([\p{L}\p{N}_.-]+)\]/u.exec(state.src.slice(state.pos, Math.min(state.posMax, state.pos + 80)));
@@ -498,20 +518,86 @@
     $('focusButton').setAttribute('aria-pressed', focusMode ? 'true' : 'false');
     $('focusExit').hidden = !focusMode;
     if (focusMode) hidePeek();
+    hideFootnote();
   }
+
+  let lightboxImages = [];
+  let lightboxIndex = 0;
 
   function closeLightbox() {
     $('lightbox').hidden = true;
     $('lightboxImage').removeAttribute('src');
     $('lightboxImage').alt = '';
+    $('lightboxPrev').hidden = true;
+    $('lightboxNext').hidden = true;
+    lightboxImages = [];
+    lightboxIndex = 0;
+  }
+
+  function previewImages() {
+    return [...$('preview').querySelectorAll('img')].filter((image) => image.src && !image.closest('a'));
+  }
+
+  function showLightbox() {
+    const image = lightboxImages[lightboxIndex];
+    if (!image?.src) {
+      closeLightbox();
+      return;
+    }
+    hidePeek();
+    hideFootnote();
+    $('lightboxImage').src = image.src;
+    $('lightboxImage').alt = image.alt || '';
+    $('lightbox').hidden = false;
+    const many = lightboxImages.length > 1;
+    $('lightboxPrev').hidden = !many;
+    $('lightboxNext').hidden = !many;
   }
 
   function openLightbox(image) {
     if (!image?.src) return;
+    const images = previewImages();
+    const index = images.indexOf(image);
+    lightboxImages = images.length ? images : [image];
+    lightboxIndex = index === -1 ? 0 : index;
+    showLightbox();
+  }
+
+  function stepLightbox(delta) {
+    if ($('lightbox').hidden || lightboxImages.length < 2) return;
+    lightboxIndex = (lightboxIndex + delta + lightboxImages.length) % lightboxImages.length;
+    showLightbox();
+  }
+
+  function hideFootnote() {
+    $('footnotePop').hidden = true;
+    $('footnotePop').dataset.for = '';
+    $('footnotePopBody').replaceChildren();
+  }
+
+  function showFootnote(anchor) {
+    const id = (anchor.getAttribute('href') || '').slice(1);
+    const item = id ? document.getElementById(id) : null;
+    if (!item || !$('preview').contains(item)) return;
+    if (!$('footnotePop').hidden && $('footnotePop').dataset.for === id) {
+      hideFootnote();
+      return;
+    }
     hidePeek();
-    $('lightboxImage').src = image.src;
-    $('lightboxImage').alt = image.alt || '';
-    $('lightbox').hidden = false;
+    const body = item.cloneNode(true);
+    body.querySelector('.footnote-back')?.remove();
+    $('footnotePopBody').replaceChildren(...body.childNodes);
+    $('footnotePop').dataset.for = id;
+    $('footnotePop').hidden = false;
+    const pop = $('footnotePop');
+    const rect = anchor.getBoundingClientRect();
+    const width = pop.offsetWidth || 320;
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    let top = rect.bottom + 8;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    const height = pop.offsetHeight;
+    if (top + height > window.innerHeight - 12) pop.style.top = `${Math.max(12, rect.top - height - 8)}px`;
   }
 
   function applyReading() {
@@ -655,13 +741,24 @@
       else break;
     }
     for (const link of $('outlineList').querySelectorAll('a')) {
-      link.classList.toggle('active', link.getAttribute('href') === `#${current.id}`);
+      const active = link.getAttribute('href') === `#${current.id}`;
+      link.classList.toggle('active', active);
+      if (active) revealOutlineLink(link);
     }
+  }
+
+  function revealOutlineLink(link) {
+    const panel = $('outlinePanel');
+    const panelRect = panel.getBoundingClientRect();
+    const linkRect = link.getBoundingClientRect();
+    if (linkRect.top < panelRect.top) panel.scrollTop -= panelRect.top - linkRect.top;
+    else if (linkRect.bottom > panelRect.bottom) panel.scrollTop += linkRect.bottom - panelRect.bottom;
   }
 
   function buildOutline() {
     const list = $('outlineList');
     list.replaceChildren();
+    $('outlinePanel').scrollTop = 0;
     const headings = outlineHeadings();
     const seen = new Map();
     if (!headings.length) {
@@ -775,7 +872,7 @@
       text = '';
     }
     if (version !== renderVersion) return;
-    const section = NoteModel.embedSection(text, heading);
+    const section = hideNoteComments(NoteModel.embedSection(text, heading) || '');
     if (heading && !section) {
       markMissing();
       return;
@@ -877,10 +974,78 @@
     return { body: kept.join(newline), definitions };
   }
 
+  function fenceAt(line) {
+    const match = /^(?: {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) return null;
+    return { marker: match[1][0], length: match[1].length, info: match[2] };
+  }
+
+  function commentEnd(text, from) {
+    let index = from;
+    while (index < text.length) {
+      if (index === 0 || text[index - 1] === '\n') {
+        const end = text.indexOf('\n', index);
+        const line = text.slice(index, end === -1 ? text.length : end).replace(/\r$/, '');
+        if (fenceAt(line)) return -1;
+      }
+      if (text.startsWith('%%', index)) return index;
+      index += 1;
+    }
+    return -1;
+  }
+
+  function hideNoteComments(text) {
+    let out = '';
+    let index = 0;
+    let fence = null;
+    while (index < text.length) {
+      const atLine = index === 0 || text[index - 1] === '\n';
+      if (atLine) {
+        const end = text.indexOf('\n', index);
+        const next = end === -1 ? text.length : end + 1;
+        const line = text.slice(index, end === -1 ? text.length : end).replace(/\r$/, '');
+        const found = fenceAt(line);
+        if (found && !fence) fence = found;
+        else if (found && fence && found.marker === fence.marker && found.length >= fence.length && found.info.trim() === '') fence = null;
+        if (fence || /^(?: {4}|\t)/.test(line)) {
+          out += text.slice(index, next);
+          index = next;
+          continue;
+        }
+      }
+      if (text[index] === '`') {
+        let ticks = 1;
+        while (text[index + ticks] === '`') ticks += 1;
+        const marker = '`'.repeat(ticks);
+        const closer = text.indexOf(marker, index + ticks);
+        const newline = text.indexOf('\n', index);
+        if (closer !== -1 && (newline === -1 || closer < newline)) {
+          out += text.slice(index, closer + ticks);
+          index = closer + ticks;
+          continue;
+        }
+      }
+      if (text.startsWith('%%', index)) {
+        const close = commentEnd(text, index + 2);
+        if (close === -1) {
+          out += text.slice(index);
+          break;
+        }
+        index = close + 2;
+        continue;
+      }
+      out += text[index];
+      index += 1;
+    }
+    return out;
+  }
+
   function prepareMarkdown(text) {
     const preview = NoteModel.previewDocument(text);
     const notes = extractFootnotes(preview.body);
-    return { body: notes.body, title: preview.title, footnotes: notes.definitions };
+    const definitions = new Map();
+    for (const [id, body] of notes.definitions) definitions.set(id, hideNoteComments(body));
+    return { body: hideNoteComments(notes.body), title: preview.title, footnotes: definitions };
   }
 
   function renderFootnotes(env) {
@@ -945,6 +1110,7 @@
       $('preview').prepend(heading);
     }
     closeLightbox();
+    hideFootnote();
     revokeUrls();
     localizeAlerts();
     markWikiLinks();
@@ -1029,6 +1195,7 @@
   function showWelcome() {
     setFocus(false);
     closeLightbox();
+    hideFootnote();
     stopWatching();
     if (documentData?.path && !$('reader').hidden) rememberScroll(documentData.path, currentScroll());
     $('welcome').hidden = false;
@@ -1907,6 +2074,7 @@
       text = '';
     }
     if (token !== peekToken) return;
+    hideFootnote();
     const meta = noteMeta(text);
     $('peekTitle').textContent = meta.title || fileLabel(target.file);
     $('peekPath').textContent = target.file.relative || target.file.name || '';
@@ -2494,12 +2662,20 @@
   $('focusExit').addEventListener('click', () => setFocus(false));
   $('printButton').addEventListener('click', () => window.print());
   $('lightbox').addEventListener('click', (event) => {
-    if (event.target === $('lightboxImage')) return;
+    if (event.target === $('lightboxImage') || event.target.closest('.lightbox-nav')) return;
     closeLightbox();
   });
   $('lightboxClose').addEventListener('click', (event) => {
     event.stopPropagation();
     closeLightbox();
+  });
+  $('lightboxPrev').addEventListener('click', (event) => {
+    event.stopPropagation();
+    stepLightbox(-1);
+  });
+  $('lightboxNext').addEventListener('click', (event) => {
+    event.stopPropagation();
+    stepLightbox(1);
   });
   $('searchInput').addEventListener('compositionstart', () => { composing = true; });
   $('searchInput').addEventListener('compositionend', () => { composing = false; scheduleSearch(); });
@@ -2549,6 +2725,12 @@
     if (copy) {
       event.preventDefault();
       copyCode(copy);
+      return;
+    }
+    const noteRef = event.target.closest('.footnote-ref a');
+    if (noteRef) {
+      event.preventDefault();
+      showFootnote(noteRef);
       return;
     }
     const image = event.target.closest('img');
@@ -2626,8 +2808,14 @@
       closeQuickSwitch();
     }
   });
+  document.addEventListener('click', (event) => {
+    if ($('footnotePop').hidden) return;
+    if (event.target.closest('#footnotePop, .footnote-ref')) return;
+    hideFootnote();
+  });
   $('documentScroller').addEventListener('scroll', () => {
     hidePeek();
+    hideFootnote();
     scheduleScrollSave();
     if (spyPaused) return;
     cancelAnimationFrame(spyFrame);
@@ -2669,6 +2857,16 @@
       closeLightbox();
       return;
     }
+    if (!$('lightbox').hidden && $('quickSwitch').hidden && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.target.closest('input, textarea')) {
+      event.preventDefault();
+      stepLightbox(event.key === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
+    if (event.key === 'Escape' && !$('footnotePop').hidden) {
+      event.preventDefault();
+      hideFootnote();
+      return;
+    }
     if (event.key === 'Escape' && focusMode) {
       event.preventDefault();
       setFocus(false);
@@ -2679,6 +2877,7 @@
     if (event.altKey && event.key === 'ArrowRight') { event.preventDefault(); goHistory(1); }
     if (event.key === 'Escape') {
       hidePeek();
+      hideFootnote();
       $('searchInput').blur();
       $('dropOverlay').hidden = true;
       if (matchMedia('(max-width: 800px)').matches) {

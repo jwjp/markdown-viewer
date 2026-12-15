@@ -87,14 +87,23 @@ try {
   assert.equal(await page.locator('.topbar').isHidden(), false);
   assert.equal(await page.locator('#focusExit').isHidden(), true);
   await page.evaluate(() => {
-    const img = document.createElement('img');
-    img.alt = 'Diagram';
-    img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-    document.querySelector('#preview').append(img);
+    const preview = document.querySelector('#preview');
+    for (const alt of ['Diagram', 'Second']) {
+      const img = document.createElement('img');
+      img.alt = alt;
+      img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+      img.style.display = 'block';
+      img.style.width = '80px';
+      img.style.height = '40px';
+      preview.append(img);
+    }
   });
   await page.locator('#preview img[alt="Diagram"]').click();
   await page.locator('#lightbox:not([hidden])').waitFor();
   assert.equal(await page.locator('#lightboxImage').getAttribute('alt'), 'Diagram');
+  assert.equal(await page.locator('#lightboxNext').isVisible(), true);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.locator('#lightboxImage').getAttribute('alt'), 'Second');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#lightbox').isHidden(), true);
   await page.locator('#sourceButton').click();
@@ -173,9 +182,75 @@ See the note[^1] and [[Other note]].
   });
   assert.equal(outsideNotes.includes('The footnote text'), false);
   assert.equal(outsideNotes.includes('title: Front title'), false);
+  await page.locator('#preview .footnote-ref a').click();
+  await page.locator('#footnotePop:not([hidden])').waitFor();
+  assert.match(await page.locator('#footnotePop').innerText(), /The footnote text/);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#footnotePop').isHidden(), true);
   await page.locator('#sourceButton').click();
   assert.match(await page.locator('#sourceText').textContent(), /title: Front title/);
   assert.match(await page.locator('#sourceText').textContent(), /\[\^1\]: The footnote text/);
+  const marked = [
+    '# Marks',
+    '',
+    'Keep ==this phrase== visible.',
+    '',
+    '%%hidden remark%%',
+    '',
+    '%%',
+    'block note',
+    '%%',
+    '',
+    '`%%stay%%`',
+    '',
+    '```',
+    '%%stay block%%',
+    '```',
+    ''
+  ].join('\n');
+  await page.locator('#previewButton').click();
+  await page.locator('#fileInput').setInputFiles({
+    name: 'marks.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(marked)
+  });
+  await page.locator('#preview h1', { hasText: 'Marks' }).waitFor();
+  assert.equal(await page.locator('#preview .note-highlight').textContent(), 'this phrase');
+  const markedText = await page.locator('#preview').innerText();
+  assert.equal(markedText.includes('hidden remark'), false);
+  assert.equal(markedText.includes('block note'), false);
+  assert.match(await page.locator('#preview :not(pre) > code').innerText(), /%%stay%%/);
+  assert.match(await page.locator('#preview pre').innerText(), /%%stay block%%/);
+  await page.locator('#searchInput').fill('phrase');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('#searchCount').textContent(), '1/1');
+  await page.locator('#searchInput').fill('');
+  await page.locator('#sourceButton').click();
+  assert.match(await page.locator('#sourceText').textContent(), /hidden remark/);
+  assert.match(await page.locator('#sourceText').textContent(), /block note/);
+  const outlineParts = ['# Start', ''];
+  for (let index = 0; index < 40; index += 1) outlineParts.push(`## Part ${index}`, '', 'Words.', '');
+  outlineParts.push('## End', '', 'Done.', '');
+  for (let index = 0; index < 40; index += 1) outlineParts.push('A spacer paragraph so the last heading can reach the top.');
+  await page.locator('#previewButton').click();
+  await page.locator('#fileInput').setInputFiles({
+    name: 'outline.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(outlineParts.join('\n'))
+  });
+  await page.locator('#preview h2', { hasText: 'End' }).evaluate((heading) => {
+    const scroller = document.querySelector('#documentScroller');
+    scroller.style.scrollBehavior = 'auto';
+    const top = heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    scroller.scrollTop = top;
+  });
+  await page.waitForFunction(() => {
+    const link = [...document.querySelectorAll('#outlineList a')].find((item) => item.textContent === 'End');
+    if (!link?.classList.contains('active')) return false;
+    const panel = document.querySelector('#outlinePanel').getBoundingClientRect();
+    const rect = link.getBoundingClientRect();
+    return rect.top >= panel.top - 2 && rect.bottom <= panel.bottom + 2;
+  });
   const listed = `---
 title: "Listed plan"
 tags:

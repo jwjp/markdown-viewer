@@ -989,10 +989,9 @@ html[data-focus="true"] .sidebar {
   background: #fff;
   cursor: default;
 }
-.lightbox-close {
+.lightbox-close,
+.lightbox-nav {
   position: absolute;
-  top: 14px;
-  right: 14px;
   width: 36px;
   height: 36px;
   border: 0;
@@ -1001,6 +1000,36 @@ html[data-focus="true"] .sidebar {
   color: #1c2430;
   font-size: 22px;
   line-height: 1;
+}
+.lightbox-close {
+  top: 14px;
+  right: 14px;
+}
+.lightbox-nav {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.lightbox-prev { left: 14px; }
+.lightbox-next { right: 14px; }
+.footnote-pop {
+  position: fixed;
+  z-index: 36;
+  width: min(360px, calc(100vw - 24px));
+  max-height: 240px;
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.footnote-pop p:first-child { margin-top: 0; }
+.footnote-pop p:last-child { margin-bottom: 0; }
+.markdown-body .note-highlight {
+  background: #fff1a8;
+  border-radius: 3px;
+  padding: 0 0.12em;
 }
 .markdown-body .footnotes {
   margin-top: 2.2em;
@@ -1197,6 +1226,9 @@ html[data-theme="dark"] {
 html[data-theme="dark"] .welcome {
   background: radial-gradient(circle at 50% 25%, #24365b 0, transparent 43%);
 }
+html[data-theme="dark"] .markdown-body .note-highlight {
+  background: #6b5a1e;
+}
 html[data-theme="dark"] .outline a:hover,
 html[data-theme="dark"] .outline a.active,
 html[data-theme="dark"] .file-link:hover,
@@ -1335,6 +1367,7 @@ html[data-theme="dark"] .update-banner {
   .peek,
   .focus-exit,
   .lightbox,
+  .footnote-pop,
   .document-footer,
   .code-bar {
     display: none !important;
