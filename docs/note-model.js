@@ -1,5 +1,5 @@
-// Note titles, tags, and wiki targets. Rust in src-tauri/src/lib.rs follows the
-// same rules. Both sides are checked against tests/fixtures/note-model.json.
+// Note titles, tags, aliases, and wiki targets. Rust in src-tauri/src/lib.rs
+// follows the same rules. Both sides are checked against tests/fixtures/note-model.json.
 (function (root) {
   'use strict';
 
@@ -83,33 +83,43 @@
     if (!match) return null;
     const fields = [];
     const tags = [];
+    const aliases = [];
     const seen = new Set();
+    const aliasSeen = new Set();
     let listOpen = false;
+    let listKey = '';
     for (const line of (match[1] || '').split(/\r?\n/)) {
       if (!line.trim()) continue;
       if (listOpen) {
         const item = /^\s*-\s+([\s\S]*)$/.exec(line);
         if (item) {
-          addTag(tags, seen, unquoteTitle(item[1].trim()));
+          const value = unquoteTitle(item[1].trim());
+          if (listKey === 'aliases') addTag(aliases, aliasSeen, value);
+          else addTag(tags, seen, value);
           continue;
         }
         listOpen = false;
+        listKey = '';
       }
       const field = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
       if (!field) return null;
       const key = field[1].toLowerCase();
       const raw = field[2].trim();
-      if ((key === 'tags' || key === 'tag') && !raw) {
+      if ((key === 'tags' || key === 'tag' || key === 'aliases' || key === 'alias') && !raw) {
         listOpen = true;
+        listKey = key === 'aliases' || key === 'alias' ? 'aliases' : 'tags';
         fields.push([key, '']);
         continue;
       }
       if (key === 'tags' || key === 'tag') {
         for (const part of splitTagValue(raw)) addTag(tags, seen, part);
       }
+      if (key === 'aliases' || key === 'alias') {
+        for (const part of splitTagValue(raw)) addTag(aliases, aliasSeen, part);
+      }
       fields.push([key, unquoteTitle(raw)]);
     }
-    return { fields, body: text.slice(match[0].length), tags };
+    return { fields, body: text.slice(match[0].length), tags, aliases };
   }
 
   function setextHeading(line, underline) {
@@ -153,9 +163,9 @@
     const matter = validFrontMatter(text);
     if (matter) {
       const title = matter.fields.find(([key, value]) => key === 'title' && value)?.[1];
-      return { title: title ? cleanTitle(title) : firstHeading(matter.body), tags: matter.tags };
+      return { title: title ? cleanTitle(title) : firstHeading(matter.body), tags: matter.tags, aliases: matter.aliases };
     }
-    return { title: firstHeading(text), tags: [] };
+    return { title: firstHeading(text), tags: [], aliases: [] };
   }
 
   function previewDocument(text) {
@@ -182,7 +192,10 @@
         || files.find((file) => withoutMarkdownExtension(file.relative.replace(/\\/g, '/')).toLocaleLowerCase() === wantedKey)
         || null;
     }
-    const matches = files.filter((file) => withoutMarkdownExtension(file.name || file.relative.split('/').pop()).toLocaleLowerCase() === wantedKey);
+    let matches = files.filter((file) => withoutMarkdownExtension(file.name || file.relative.split('/').pop()).toLocaleLowerCase() === wantedKey);
+    if (!matches.length) {
+      matches = files.filter((file) => (file.aliases || []).some((alias) => alias.toLocaleLowerCase() === wantedKey));
+    }
     if (!matches.length) return null;
     if (matches.length === 1) return matches[0];
     const origin = String(fromRelative || '').replace(/\\/g, '/');

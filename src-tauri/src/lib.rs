@@ -266,7 +266,13 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn library_file(root: &Path, path: &Path, title: String, tags: Vec<String>) -> LibraryFile {
+fn library_file(
+    root: &Path,
+    path: &Path,
+    title: String,
+    tags: Vec<String>,
+    aliases: Vec<String>,
+) -> LibraryFile {
     LibraryFile {
         name: path
             .file_name()
@@ -277,16 +283,13 @@ fn library_file(root: &Path, path: &Path, title: String, tags: Vec<String>) -> L
         relative: relative_path(root, path),
         title,
         tags,
+        aliases,
     }
 }
 
 fn file_with_title(root: &Path, path: &Path) -> LibraryFile {
-    let (title, tags) = note_meta_at(path);
-    library_file(root, path, title, tags)
-}
-
-fn file_without_title(root: &Path, path: &Path) -> LibraryFile {
-    library_file(root, path, String::new(), Vec::new())
+    let (title, tags, aliases) = note_meta_at(path);
+    library_file(root, path, title, tags, aliases)
 }
 
 struct FolderIndex {
@@ -350,8 +353,12 @@ fn with_folder_index<T>(
         let mut texts = Vec::with_capacity(paths.len());
         for path in &paths {
             cache.reads.fetch_add(1, Ordering::Relaxed);
-            texts.push(read_search_text(path));
-            files.push(file_without_title(&root, path));
+            let text = read_search_text(path);
+            let (title, tags, aliases) = text.as_deref().map(note_meta).unwrap_or_else(|| {
+                (String::new(), Vec::new(), Vec::new())
+            });
+            texts.push(text);
+            files.push(library_file(&root, path, title, tags, aliases));
         }
         let root_name = root.to_string_lossy().into_owned();
         *slot = Some(FolderIndex {
@@ -369,13 +376,13 @@ fn with_folder_index<T>(
     Ok(visit(&saved.listing, &saved.texts))
 }
 
-fn note_meta_at(path: &Path) -> (String, Vec<String>) {
+fn note_meta_at(path: &Path) -> (String, Vec<String>, Vec<String>) {
     let Ok(file) = fs::File::open(path) else {
-        return (String::new(), Vec::new());
+        return (String::new(), Vec::new(), Vec::new());
     };
     let mut bytes = Vec::new();
     if file.take(16 * 1024).read_to_end(&mut bytes).is_err() {
-        return (String::new(), Vec::new());
+        return (String::new(), Vec::new(), Vec::new());
     }
     let text = if bytes.len() == 16 * 1024 {
         decode_truncated(&bytes)
@@ -383,24 +390,29 @@ fn note_meta_at(path: &Path) -> (String, Vec<String>) {
         decode_text(&bytes).ok()
     };
     text.map(|value| note_meta(&value))
-        .unwrap_or_else(|| (String::new(), Vec::new()))
+        .unwrap_or_else(|| (String::new(), Vec::new(), Vec::new()))
 }
 
 struct NoteMatter {
     title: Option<String>,
     tags: Vec<String>,
+    aliases: Vec<String>,
 }
 
-fn note_meta(text: &str) -> (String, Vec<String>) {
+fn note_meta(text: &str) -> (String, Vec<String>, Vec<String>) {
     if let Some((matter, body)) = valid_front_matter(text) {
         let title = matter
             .title
             .map(|value| clean_title(&value))
             .or_else(|| first_heading(body))
             .unwrap_or_default();
-        return (title, matter.tags);
+        return (title, matter.tags, matter.aliases);
     }
-    (first_heading(text).unwrap_or_default(), Vec::new())
+    (
+        first_heading(text).unwrap_or_default(),
+        Vec::new(),
+        Vec::new(),
+    )
 }
 
 fn valid_front_matter(text: &str) -> Option<(NoteMatter, &str)> {
@@ -423,22 +435,31 @@ fn valid_front_matter(text: &str) -> Option<(NoteMatter, &str)> {
 }
 
 /// Front matter is `key: value` lines. A YAML list is accepted only under an
-/// empty `tags:` or `tag:` key. Any other shape makes the block invalid.
+/// empty `tags:`, `tag:`, `aliases:`, or `alias:` key. Any other shape makes
+/// the block invalid.
 fn parse_front_matter(block: &str) -> Option<NoteMatter> {
     let mut title = None;
     let mut tags = Vec::new();
+    let mut aliases = Vec::new();
     let mut seen = HashSet::new();
+    let mut alias_seen = HashSet::new();
     let mut list_open = false;
+    let mut list_aliases = false;
     for line in block.lines() {
         if line.trim().is_empty() {
             continue;
         }
         if list_open {
             if let Some(item) = tag_list_item(line) {
-                add_tag(&mut tags, &mut seen, &item);
+                if list_aliases {
+                    add_tag(&mut aliases, &mut alias_seen, &item);
+                } else {
+                    add_tag(&mut tags, &mut seen, &item);
+                }
                 continue;
             }
             list_open = false;
+            list_aliases = false;
         }
         let Some((key, raw)) = line.split_once(':') else {
             return None;
@@ -452,8 +473,9 @@ fn parse_front_matter(block: &str) -> Option<NoteMatter> {
         }
         let key = key.to_ascii_lowercase();
         let raw = raw.trim();
-        if (key == "tags" || key == "tag") && raw.is_empty() {
+        if matches!(key.as_str(), "tags" | "tag" | "aliases" | "alias") && raw.is_empty() {
             list_open = true;
+            list_aliases = key == "aliases" || key == "alias";
             continue;
         }
         if key == "title" && title.is_none() {
@@ -467,8 +489,17 @@ fn parse_front_matter(block: &str) -> Option<NoteMatter> {
                 add_tag(&mut tags, &mut seen, &part);
             }
         }
+        if key == "aliases" || key == "alias" {
+            for part in split_tag_value(raw) {
+                add_tag(&mut aliases, &mut alias_seen, &part);
+            }
+        }
     }
-    Some(NoteMatter { title, tags })
+    Some(NoteMatter {
+        title,
+        tags,
+        aliases,
+    })
 }
 
 fn tag_list_item(line: &str) -> Option<String> {
@@ -859,13 +890,25 @@ fn resolve_wiki_target(files: &[LibraryFile], from_relative: &str, target: &str)
         });
     }
     let base = wanted_key;
-    let matches: Vec<usize> = files
+    let mut matches: Vec<usize> = files
         .iter()
         .enumerate()
         .filter_map(|(index, file)| {
             (strip_md_ext(&file.name).to_lowercase() == base).then_some(index)
         })
         .collect();
+    if matches.is_empty() {
+        matches = files
+            .iter()
+            .enumerate()
+            .filter_map(|(index, file)| {
+                file.aliases
+                    .iter()
+                    .any(|alias| alias.to_lowercase() == base)
+                    .then_some(index)
+            })
+            .collect();
+    }
     if matches.is_empty() {
         return None;
     }
@@ -1083,6 +1126,7 @@ struct LibraryFile {
     relative: String,
     title: String,
     tags: Vec<String>,
+    aliases: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -1439,6 +1483,17 @@ mod tests {
         assert!(backlinks_for(&dir, &dir.join("code.md"), &TextCache::default())
             .unwrap()
             .is_empty());
+
+        fs::write(
+            dir.join("alias-target.md"),
+            "---\naliases:\n  - Nickname\n---\n# Aliased\n",
+        )
+        .unwrap();
+        fs::write(dir.join("alias-linker.md"), "See [[Nickname]]\n").unwrap();
+        let from_alias =
+            backlinks_for(&dir, &dir.join("alias-target.md"), &TextCache::default()).unwrap();
+        assert_eq!(from_alias.len(), 1);
+        assert_eq!(from_alias[0].relative, "alias-linker.md");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1520,7 +1575,7 @@ mod tests {
         for case in fixtures["notes"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let source = case["text"].as_str().unwrap();
-            let (title, tags) = note_meta(source);
+            let (title, tags, aliases) = note_meta(source);
             assert_eq!(title, case["title"].as_str().unwrap(), "{name}");
             let expected_tags: Vec<String> = case["tags"]
                 .as_array()
@@ -1529,6 +1584,17 @@ mod tests {
                 .map(|value| value.as_str().unwrap().to_string())
                 .collect();
             assert_eq!(tags, expected_tags, "{name}");
+            let expected_aliases: Vec<String> = case
+                .get("aliases")
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|value| value.as_str().unwrap().to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(aliases, expected_aliases, "{name}");
             let body = valid_front_matter(source)
                 .map(|(_, body)| body.to_string())
                 .unwrap_or_else(|| source.to_string());
@@ -1551,6 +1617,16 @@ mod tests {
                     relative: file["relative"].as_str().unwrap().to_string(),
                     title: String::new(),
                     tags: Vec::new(),
+                    aliases: file
+                        .get("aliases")
+                        .and_then(|value| value.as_array())
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|item| item.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 })
                 .collect();
             let resolved = resolve_wiki_target(

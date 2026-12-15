@@ -43,7 +43,7 @@
       quickSwitchPlaceholder: 'Title, file, or tag', quickSwitchEmpty: 'No matching notes',
       peekOpen: 'Open this note',
       missingNote: 'That note is not in this folder.', footnoteBack: 'Back to reference',
-      backlinks: 'Linked from',
+      backlinks: 'Linked from', outgoing: 'Links',
       previousMatch: 'Previous match', nextMatch: 'Next match',
       alertNote: 'Note', alertTip: 'Tip', alertImportant: 'Important', alertWarning: 'Warning', alertCaution: 'Caution'
     },
@@ -71,7 +71,7 @@
       quickSwitchPlaceholder: '제목, 파일, 태그', quickSwitchEmpty: '일치하는 노트가 없습니다',
       peekOpen: '이 노트 열기',
       missingNote: '이 폴더에서 노트를 찾지 못했습니다.', footnoteBack: '본문으로 돌아가기',
-      backlinks: '연결된 노트',
+      backlinks: '연결된 노트', outgoing: '연결한 노트',
       previousMatch: '이전 검색 결과', nextMatch: '다음 검색 결과',
       alertNote: '참고', alertTip: '팁', alertImportant: '중요', alertWarning: '주의', alertCaution: '경고'
     }
@@ -791,6 +791,7 @@
     loadImages(version);
     syncOpenTitle(data);
     refreshBacklinks();
+    renderOutgoing();
   }
 
   function sameDocument(left, right) {
@@ -984,6 +985,8 @@
     else delete button.dataset.title;
     if (file.tags?.length) button.dataset.tags = file.tags.join('\n');
     else delete button.dataset.tags;
+    if (file.aliases?.length) button.dataset.aliases = file.aliases.join('\n');
+    else delete button.dataset.aliases;
   }
 
   function syncOpenTitle(data) {
@@ -994,9 +997,11 @@
     if (!file) return;
     const sameTitle = (file.title || '') === meta.title;
     const sameTags = (file.tags || []).join('\n') === meta.tags.join('\n');
-    if (sameTitle && sameTags) return;
+    const sameAliases = (file.aliases || []).join('\n') === (meta.aliases || []).join('\n');
+    if (sameTitle && sameTags && sameAliases) return;
     file.title = meta.title;
     file.tags = meta.tags;
+    file.aliases = meta.aliases || [];
     const button = [...$('fileList').querySelectorAll('.file-link')].find((item) => (path && item.dataset.path === path) || (relative && item.dataset.relative === relative));
     if (button) {
       fillFileButton(button, file);
@@ -1012,12 +1017,12 @@
   async function noteMetaFromHandle(handle) {
     try {
       const blob = await handle.getFile();
-      if (blob.size > 10 * 1024 * 1024) return { title: '', tags: [] };
+      if (blob.size > 10 * 1024 * 1024) return { title: '', tags: [], aliases: [] };
       const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 16 * 1024)).arrayBuffer());
       const text = decodeSearchBytes(bytes);
-      return text ? noteMeta(text) : { title: '', tags: [] };
+      return text ? noteMeta(text) : { title: '', tags: [], aliases: [] };
     } catch {
-      return { title: '', tags: [] };
+      return { title: '', tags: [], aliases: [] };
     }
   }
 
@@ -1156,6 +1161,7 @@
     if (desktop && libraryRoot && !listing?.webRoot) localStorage.setItem('markdown-viewer-folder', libraryRoot);
     renderLibrary();
     refreshBacklinks();
+    renderOutgoing();
   }
 
   function clearLibrary() {
@@ -1263,6 +1269,50 @@
     }
     if (token !== backlinkToken) return;
     renderBacklinks(hits || []);
+  }
+
+  function renderOutgoing() {
+    const list = $('outgoingList');
+    list.replaceChildren();
+    if (!documentData || !libraryFiles.length) {
+      $('outgoingPanel').hidden = true;
+      return;
+    }
+    const seen = new Set();
+    const items = [];
+    for (const match of NoteModel.wikiFileTargets(documentData.text || '')) {
+      const file = findLibraryFile(match.target);
+      const key = file ? (file.relative || file.path || file.name) : `missing:${match.target.toLocaleLowerCase()}`;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      items.push({ file, target: match.target, snippet: match.snippet });
+      if (items.length >= 40) break;
+    }
+    if (!items.length) {
+      $('outgoingPanel').hidden = true;
+      return;
+    }
+    for (const item of items) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'file-link';
+      if (item.file) fillFileButton(button, item.file);
+      else {
+        button.textContent = item.target;
+        button.classList.add('missing');
+      }
+      button.title = item.snippet || item.file?.relative || item.target;
+      button.addEventListener('click', () => {
+        if (matchMedia('(max-width: 800px)').matches) {
+          sidebarOpen = false;
+          updateSidebar();
+        }
+        if (item.file) openLibraryFile(item.file);
+        else showToast(t('missingNote'));
+      });
+      list.append(button);
+    }
+    $('outgoingPanel').hidden = false;
   }
 
   async function restoreFolder() {
@@ -1393,11 +1443,13 @@
     const matchedFolders = new Set();
     for (const button of $('fileList').querySelectorAll('.file-link')) {
       const tags = (button.dataset.tags || '').split('\n').filter(Boolean);
+      const aliases = (button.dataset.aliases || '').split('\n').filter(Boolean);
       const textMatch = fieldMatch(query, [
         button.dataset.title,
         button.dataset.name,
         button.dataset.relative,
-        ...tags
+        ...tags,
+        ...aliases
       ]);
       const tagMatch = !tag || tags.some((item) => item.toLocaleLowerCase() === tag);
       const folders = ancestorFolders(button.dataset.relative || '');
@@ -1423,7 +1475,8 @@
         file,
         label: fileLabel(file),
         detail: file.relative || file.name || '',
-        tags: file.tags || []
+        tags: file.tags || [],
+        aliases: file.aliases || []
       }));
     }
     return readRecent().map((item) => ({
@@ -1431,7 +1484,8 @@
       recent: item,
       label: item.name,
       detail: item.path,
-      tags: []
+      tags: [],
+      aliases: []
     }));
   }
 
@@ -1445,7 +1499,7 @@
       return 2;
     };
     quickItems = quickCandidates()
-      .filter((item) => fieldMatch(query, [item.label, item.detail, ...item.tags]))
+      .filter((item) => fieldMatch(query, [item.label, item.detail, ...item.tags, ...(item.aliases || [])]))
       .sort((left, right) => rank(left) - rank(right) || left.label.localeCompare(right.label, undefined, { sensitivity: 'base' }))
       .slice(0, 40);
     if (quickIndex >= quickItems.length) quickIndex = Math.max(0, quickItems.length - 1);
@@ -1811,7 +1865,7 @@
       if (name.startsWith('.') || lower === 'node_modules' || lower === 'target' || lower === 'dist') continue;
       if (handle.kind === 'file' && /\.(md|markdown)$/i.test(name)) {
         const meta = await noteMetaFromHandle(handle);
-        files.push({ name, relative: `${prefix}${name}`, handle, parent: dir, title: meta.title, tags: meta.tags });
+        files.push({ name, relative: `${prefix}${name}`, handle, parent: dir, title: meta.title, tags: meta.tags, aliases: meta.aliases });
       } else if (handle.kind === 'directory') {
         await collectMarkdown(handle, `${prefix}${name}/`, depth + 1, files);
       }

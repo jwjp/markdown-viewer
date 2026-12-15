@@ -95,6 +95,15 @@
       "previewTitle": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
       "tags": ["cccccccccccccccccccccccccccccccccccccccccccccccc"],
       "body": ""
+    },
+    {
+      "name": "aliases are separate from tags",
+      "text": "---\naliases:\n  - 검색\n  - \"Search note\"\ntags: [work]\n---\n# Indexed\n",
+      "title": "Indexed",
+      "previewTitle": "",
+      "tags": ["work"],
+      "aliases": ["검색", "Search note"],
+      "body": "# Indexed\n"
     }
   ],
   "wiki": [
@@ -154,6 +163,34 @@
       ],
       "from": "Alpha.md",
       "target": "Missing",
+      "resolved": null
+    },
+    {
+      "name": "an alias resolves when the filename does not",
+      "files": [
+        { "name": "indexed.md", "relative": "indexed.md", "aliases": ["검색"] }
+      ],
+      "from": "pointer.md",
+      "target": "검색",
+      "resolved": "indexed.md"
+    },
+    {
+      "name": "a filename match wins over another note's alias",
+      "files": [
+        { "name": "검색.md", "relative": "검색.md" },
+        { "name": "indexed.md", "relative": "indexed.md", "aliases": ["검색"] }
+      ],
+      "from": "pointer.md",
+      "target": "검색",
+      "resolved": "검색.md"
+    },
+    {
+      "name": "a path target does not match an alias",
+      "files": [
+        { "name": "indexed.md", "relative": "notes/indexed.md", "aliases": ["검색"] }
+      ],
+      "from": "pointer.md",
+      "target": "notes/검색",
       "resolved": null
     }
   ],

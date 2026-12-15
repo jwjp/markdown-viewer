@@ -453,6 +453,9 @@ a {
 .backlinks .outline-heading {
   padding-bottom: 8px;
 }
+.backlinks .file-link.missing {
+  color: var(--muted);
+}
 .files {
   flex: 0 1 auto;
   max-height: 48%;

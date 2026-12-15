@@ -317,7 +317,7 @@ Body text.
                   { name: 'readme.md', path: 'C:\\notes\\readme.md', relative: 'readme.md', title: 'Welcome', tags: ['work', 'home'] },
                   { name: 'plan.md', path: 'C:\\notes\\plan.md', relative: 'plan.md', title: 'Plan', tags: ['work'] },
                   { name: 'house.md', path: 'C:\\notes\\house.md', relative: 'house.md', title: 'House', tags: ['home'] },
-                  { name: 'search.md', path: 'C:\\notes\\search.md', relative: 'search.md', title: '검색', tags: [] },
+                  { name: 'search.md', path: 'C:\\notes\\search.md', relative: 'search.md', title: '검색', tags: [], aliases: ['찾기'] },
                   { name: 'deep.md', path: 'C:\\notes\\notes\\deep.md', relative: 'notes/deep.md', title: 'Deep', tags: [] },
                   { name: 'leaf.md', path: 'C:\\notes\\notes\\sub\\leaf.md', relative: 'notes/sub/leaf.md', title: 'Leaf', tags: [] }
                 ]
@@ -325,7 +325,7 @@ Body text.
               document: {
                 name: 'readme.md',
                 path: 'C:\\notes\\readme.md',
-                text: '---\ntitle: Welcome\ntags: [work, home]\n---\n\n# Welcome\n\nSee [[Plan#Later]].\n'
+                text: '---\ntitle: Welcome\ntags: [work, home]\n---\n\n# Welcome\n\nSee [[Plan#Later]] and [[찾기]].\n'
               }
             };
           }
@@ -341,7 +341,10 @@ Body text.
             if (name === 'plan.md') {
               return { name, path: args.path, text: '# Plan\n\nThe plan starts here.\n\n## Later\n\nAfterwards.\n' };
             }
-            const titles = { 'readme.md': 'Welcome', 'house.md': 'House', 'search.md': '검색' };
+            if (name === 'search.md') {
+              return { name, path: args.path, text: '---\naliases: [찾기]\n---\n# 검색\n' };
+            }
+            const titles = { 'readme.md': 'Welcome', 'house.md': 'House' };
             return { name, path: args.path, text: `# ${titles[name] || name}\n` };
           }
           throw new Error(`Unexpected command: ${command}`);
@@ -373,12 +376,18 @@ Body text.
   assert.deepEqual(await visibleNames(), ['readme.md', 'house.md']);
   await tagPage.locator('#documentFooter .tag-chip', { hasText: /^home$/ }).click();
   assert.deepEqual(await visibleNames(), ['readme.md', 'plan.md', 'house.md', 'search.md', 'deep.md', 'leaf.md']);
+  assert.equal(await tagPage.locator('#outgoingPanel .outline-heading').textContent(), 'Links');
+  assert.deepEqual(await tagPage.locator('#outgoingList .file-title').allTextContents(), ['Plan', '검색']);
+  await tagPage.locator('#fileFilter').fill('찾기');
+  assert.deepEqual(await visibleNames(), ['search.md']);
+  await tagPage.locator('#fileFilter').fill('');
   await tagPage.locator('#preview a.wiki-link', { hasText: 'Plan' }).hover();
   await tagPage.locator('#peekTitle', { hasText: 'Plan' }).waitFor();
   assert.match(await tagPage.locator('#peekExcerpt').textContent(), /Afterwards/);
   assert.equal(await tagPage.locator('#peekPath').textContent(), 'plan.md');
   await tagPage.locator('#peekOpen').click();
   await tagPage.locator('#preview h2', { hasText: 'Later' }).waitFor();
+  assert.equal(await tagPage.locator('#outgoingPanel').isHidden(), true);
   await tagPage.locator('#fileFilter').fill('ㄱㅅ');
   assert.deepEqual(await visibleNames(), ['search.md']);
   await tagPage.locator('#fileFilter').fill('');
@@ -392,6 +401,9 @@ Body text.
   assert.equal(await tagPage.locator('#quickSwitch').isHidden(), true);
   await tagPage.keyboard.press('Control+k');
   await tagPage.locator('#quickSwitchInput').waitFor();
+  await tagPage.locator('#quickSwitchInput').fill('찾기');
+  assert.equal(await tagPage.locator('.quick-option').count(), 1);
+  assert.equal(await tagPage.locator('.quick-label').textContent(), '검색');
   await tagPage.keyboard.press('Escape');
   assert.equal(await tagPage.locator('#quickSwitch').isHidden(), true);
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), 'Filter by tag');
@@ -435,6 +447,7 @@ Body text.
   await tagPage.locator('#fileFilter').fill('');
   await tagPage.locator('#languageSelect').selectOption('ko');
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), '태그로 거르기');
+  assert.equal(await tagPage.locator('#outgoingPanel .outline-heading').textContent(), '연결한 노트');
   assert.deepEqual(tagErrors, []);
   await tagPage.close();
 

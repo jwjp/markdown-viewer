@@ -16,6 +16,7 @@ for (const note of fixtures.notes) {
   const preview = NoteModel.previewDocument(note.text);
   assert.equal(meta.title, note.title, note.name);
   assert.deepEqual(outside(meta.tags), note.tags, note.name);
+  assert.deepEqual(outside(meta.aliases), note.aliases || [], note.name);
   assert.equal(preview.title, note.previewTitle, note.name);
   assert.deepEqual(outside(preview.tags), note.tags, note.name);
   assert.equal(preview.body, note.body, note.name);
