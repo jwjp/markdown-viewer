@@ -336,13 +336,21 @@ Body text.
           if (command === 'read_note_prefix') {
             return '# Plan\n\nThe plan starts here.\n\n## Later\n\nAfterwards.\n';
           }
+          if (command === 'note_stamp') {
+            window.stampCounts = window.stampCounts || {};
+            const path = String(args?.path || '');
+            window.stampCounts[path] = (window.stampCounts[path] || 0) + 1;
+            const changed = Boolean(window.noteChanged) && path.endsWith('search.md') && window.stampCounts[path] >= 2;
+            return changed ? { modified_ms: 2, len: 64 } : { modified_ms: 1, len: 32 };
+          }
           if (command === 'read_document') {
             const name = String(args?.path || '').split('\\').pop();
             if (name === 'plan.md') {
               return { name, path: args.path, text: '# Plan\n\nThe plan starts here.\n\n## Later\n\nAfterwards.\n' };
             }
             if (name === 'search.md') {
-              return { name, path: args.path, text: '---\naliases: [찾기]\n---\n# 검색\n' };
+              const extra = window.noteChanged ? '\n\nUpdated from disk.\n' : '';
+              return { name, path: args.path, text: `---\naliases: [찾기]\n---\n# 검색\n${extra}` };
             }
             const titles = { 'readme.md': 'Welcome', 'house.md': 'House' };
             return { name, path: args.path, text: `# ${titles[name] || name}\n` };
@@ -406,6 +414,11 @@ Body text.
   assert.equal(await tagPage.locator('.quick-label').textContent(), '검색');
   await tagPage.keyboard.press('Escape');
   assert.equal(await tagPage.locator('#quickSwitch').isHidden(), true);
+  await tagPage.locator('#searchInput').fill('검색');
+  await tagPage.evaluate(() => { window.noteChanged = true; });
+  await tagPage.locator('#preview', { hasText: 'Updated from disk.' }).waitFor({ timeout: 5000 });
+  assert.equal(await tagPage.locator('#searchInput').inputValue(), '검색');
+  await tagPage.locator('#searchInput').fill('');
   assert.equal(await tagPage.locator('#tagList').getAttribute('aria-label'), 'Filter by tag');
   const notesFolder = tagPage.locator('#fileList .folder-link', { hasText: /^notes$/ });
   const subFolder = tagPage.locator('#fileList .folder-link', { hasText: /^sub$/ });
@@ -471,6 +484,7 @@ Body text.
             };
           }
           if (command === 'prepare_update') return null;
+          if (command === 'note_stamp') return { modified_ms: 1, len: 1 };
           if (command === 'list_markdown_files') return { root: 'C:\\notes', truncated: false, files: [] };
           if (command === 'backlinks') return [];
           if (command === 'read_linked_document') {

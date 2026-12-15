@@ -1210,6 +1210,35 @@ fn read_note_prefix(path: String) -> Result<String, String> {
     }
 }
 
+#[derive(serde::Serialize)]
+struct NoteStamp {
+    modified_ms: u64,
+    len: u64,
+}
+
+/// Size and modification time of an open note. The viewer reloads when either changes.
+#[tauri::command]
+fn note_stamp(path: String) -> Result<NoteStamp, String> {
+    let path = Path::new(&path);
+    if !is_markdown(path) {
+        return Err("Choose a .md or .markdown file".into());
+    }
+    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("Choose a .md or .markdown file".into());
+    }
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0);
+    Ok(NoteStamp {
+        modified_ms,
+        len: metadata.len(),
+    })
+}
+
 #[tauri::command]
 fn read_linked_document(document_path: String, link: String) -> Result<Document, String> {
     read_document_link(Path::new(&document_path), &link)
@@ -1309,6 +1338,7 @@ pub fn run() {
             startup_open,
             read_document,
             read_note_prefix,
+            note_stamp,
             read_linked_document,
             list_markdown_files,
             search_library,
@@ -1658,6 +1688,21 @@ mod tests {
                 .collect();
             assert_eq!(found, expected, "{name}");
         }
+    }
+
+    #[test]
+    fn note_stamp_reports_size_and_mtime() {
+        let dir = scratch_dir();
+        let path = dir.join("note.md");
+        fs::write(&path, "hello").unwrap();
+        let stamp = note_stamp(path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(stamp.len, 5);
+        assert!(stamp.modified_ms > 0);
+        fs::write(&path, "hello!").unwrap();
+        let next = note_stamp(path.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(next.len, 6);
+        assert!(note_stamp(dir.join("missing.md").to_string_lossy().into_owned()).is_err());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

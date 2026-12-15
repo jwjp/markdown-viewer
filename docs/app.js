@@ -124,6 +124,11 @@
   let peekToken = 0;
   let peekFile = null;
   let peekHash = '';
+  let watchTimer = 0;
+  let watchToken = 0;
+  let watchKey = '';
+  let watchStamp = '';
+  let keepSearchScroll = false;
   const noteMeta = (text) => NoteModel.noteMeta(text);
 
   const markdown = window.markdownit({ html: false, linkify: true, typographer: false });
@@ -755,7 +760,8 @@
     }
   }
 
-  function renderDocument(data) {
+  function renderDocument(data, options = {}) {
+    const keptSearch = options.preserveSearch ? $('searchInput').value : '';
     suspendScrollSave = true;
     documentData = data;
     const version = ++renderVersion;
@@ -786,12 +792,15 @@
     markWikiLinks();
     buildOutline();
     updateFooter();
-    $('searchInput').value = '';
+    $('searchInput').value = keptSearch;
+    keepSearchScroll = Boolean(options.preserveSearch && keptSearch);
     setMode(mode);
+    keepSearchScroll = false;
     loadImages(version);
     syncOpenTitle(data);
     refreshBacklinks();
     renderOutgoing();
+    armWatch(data);
   }
 
   function sameDocument(left, right) {
@@ -820,7 +829,7 @@
         historyIndex = history.length - 1;
       }
     }
-    renderDocument(data);
+    renderDocument(data, { preserveSearch: Boolean(options.preserveSearch) });
     const hash = pendingHash;
     pendingHash = '';
     requestAnimationFrame(() => {
@@ -859,6 +868,7 @@
   }
 
   function showWelcome() {
+    stopWatching();
     if (documentData?.path && !$('reader').hidden) rememberScroll(documentData.path, currentScroll());
     $('welcome').hidden = false;
     $('reader').hidden = true;
@@ -867,6 +877,105 @@
     document.title = 'Markdown Viewer';
     $('returnButton').hidden = historyIndex < 0;
     renderRecent();
+  }
+
+  function noteWatchKey(data) {
+    if (!data) return '';
+    if (data.path) return `path:${data.path}`;
+    const relative = String(data.webRelative || '').replace(/\\/g, '/');
+    if (!relative) return '';
+    const listed = libraryFiles.some((file) => file.handle && String(file.relative || '').replace(/\\/g, '/') === relative);
+    return listed ? `web:${relative}` : '';
+  }
+
+  function watchedLibraryFile(data) {
+    const relative = String(data?.webRelative || '').replace(/\\/g, '/');
+    if (!relative) return null;
+    return libraryFiles.find((file) => file.handle && String(file.relative || '').replace(/\\/g, '/') === relative) || null;
+  }
+
+  function stopWatching() {
+    window.clearTimeout(watchTimer);
+    watchTimer = 0;
+    watchToken += 1;
+    watchKey = '';
+    watchStamp = '';
+  }
+
+  function scheduleWatch() {
+    window.clearTimeout(watchTimer);
+    watchTimer = 0;
+    if (!watchKey || document.hidden) return;
+    const token = watchToken;
+    watchTimer = window.setTimeout(() => { void checkOpenNote(token); }, 1200);
+  }
+
+  function armWatch(data) {
+    const key = noteWatchKey(data);
+    if (!key) {
+      stopWatching();
+      return;
+    }
+    if (key !== watchKey) {
+      watchKey = key;
+      watchStamp = '';
+      watchToken += 1;
+    }
+    scheduleWatch();
+  }
+
+  function stampLabel(stamp) {
+    return `${stamp.modified_ms}:${stamp.len}`;
+  }
+
+  async function currentStamp(data) {
+    if (desktop && data.path) return invoke('note_stamp', { path: data.path });
+    const file = watchedLibraryFile(data);
+    if (!file) return null;
+    const blob = await file.handle.getFile();
+    return { modified_ms: blob.lastModified, len: blob.size };
+  }
+
+  async function rereadOpenNote(data) {
+    if (desktop && data.path) return invoke('read_document', { path: data.path });
+    const file = watchedLibraryFile(data);
+    if (!file) return null;
+    const blob = await file.handle.getFile();
+    validateName(blob.name, blob.size);
+    return {
+      name: blob.name,
+      path: null,
+      text: decodeBytes(await blob.arrayBuffer()).replace(/^\uFEFF/, ''),
+      webDir: file.parent,
+      webRoot,
+      webRelative: file.relative
+    };
+  }
+
+  async function checkOpenNote(token) {
+    watchTimer = 0;
+    const data = documentData;
+    if (token !== watchToken || !data || noteWatchKey(data) !== watchKey) return;
+    try {
+      const stamp = await currentStamp(data);
+      if (token !== watchToken || !sameDocument(documentData, data) || !stamp) return;
+      const label = stampLabel(stamp);
+      if (!watchStamp) {
+        watchStamp = label;
+      } else if (watchStamp !== label) {
+        const scroll = currentScroll();
+        const next = await rereadOpenNote(data);
+        if (token !== watchToken || !sameDocument(documentData, data) || !next) return;
+        watchStamp = label;
+        if (next.text !== data.text) {
+          showDocument(next, { scroll, preserveSearch: true });
+          return;
+        }
+      }
+    } catch (error) {
+      console.error('Could not refresh the open note:', error);
+    }
+    if (token === watchToken) scheduleWatch();
   }
 
   function readRecent() {
@@ -2055,8 +2164,13 @@
       fragment.append(document.createTextNode(content.slice(consumed)));
       node.replaceWith(fragment);
     }
-    if (marks.length) jumpToMark(0);
-    else updateSearchCount();
+    if (marks.length && !keepSearchScroll) jumpToMark(0);
+    else if (marks.length) {
+      marks.forEach((mark) => mark.classList.remove('current'));
+      markIndex = 0;
+      marks[0].classList.add('current');
+      updateSearchCount();
+    } else updateSearchCount();
   }
 
   function scheduleSearch() {
@@ -2133,6 +2247,14 @@
     } else event.preventDefault();
   }
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      window.clearTimeout(watchTimer);
+      watchTimer = 0;
+      return;
+    }
+    scheduleWatch();
+  });
   $('homeButton').addEventListener('click', () => {
     if (historyIndex >= 0 && !$('reader').hidden) history[historyIndex].scroll = currentScroll();
     showWelcome();
