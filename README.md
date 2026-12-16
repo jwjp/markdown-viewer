@@ -60,9 +60,9 @@ The NSIS installer is written to `src-tauri/target/release/bundle/nsis/`. This l
 
 ## Publish an update
 
-Keep the version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` identical. The update signing public key is committed in the Tauri configuration. The private key is stored outside this repository at `%USERPROFILE%\.tauri\markdown-viewer.key` and as the `TAURI_SIGNING_PRIVATE_KEY` GitHub Actions secret. Back up the private key securely: losing it prevents existing installations from trusting future updates. Do not commit it.
+Keep the version in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` identical. The update signing public key is committed in the Tauri configuration. The private key is stored outside this repository at `%USERPROFILE%\.tauri\markdown-viewer.key` and as the `TAURI_SIGNING_PRIVATE_KEY` secret of the `release` environment on GitHub, which only `main` and `v*` tags can use. Back up the private key securely: losing it prevents existing installations from trusting future updates. Do not commit it.
 
-Run `./scripts/build-release.ps1` for a signed local build, or push a `v<version>` tag to trigger the Windows release workflow. The workflow publishes the installer, `.sig`, `latest.json`, and SHA-256 checksum to GitHub Releases. The app reads `latest.json` from the latest release.
+Run `./scripts/build-release.ps1` for a signed local build, or push a `v<version>` tag to trigger the Windows release workflow. The workflow publishes the installer, `.sig`, `latest.json`, and SHA-256 checksum to GitHub Releases. Running the workflow by hand on `main` builds and signs the installer without publishing it. The app reads `latest.json` from the latest release.
 
 ## Development
 
