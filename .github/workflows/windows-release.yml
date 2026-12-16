@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  # Builds and signs main without publishing, to try out a release build.
   workflow_dispatch:
 
 permissions:
@@ -12,6 +13,9 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    # Only a tag or a manual run gets the environment that holds the update
+    # signing key. The environment accepts main and v* tags.
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && 'release' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,23 +33,23 @@ jobs:
       - name: Browser smoke test
         run: npm run test:smoke
       - name: Build Windows installer
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         run: npm run desktop:build
       - name: Build signed release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: ./scripts/build-release.ps1 -UseEnvironmentKey
       - name: Upload installer artifact
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: markdown-viewer-windows
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
       - name: Save signed assets for verification
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-windows-release
@@ -55,7 +59,7 @@ jobs:
 
   publish:
     needs: windows
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     permissions:
       contents: write

@@ -60,9 +60,9 @@ NSIS 설치 파일은 `src-tauri/target/release/bundle/nsis/`에 생성됩니다
 
 ## 업데이트 배포
 
-`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`의 버전을 같게 유지하세요. 업데이트 서명 공개 키는 Tauri 설정에 들어 있습니다. 개인 키는 저장소 밖의 `%USERPROFILE%\.tauri\markdown-viewer.key`와 GitHub Actions의 `TAURI_SIGNING_PRIVATE_KEY` 시크릿에 있습니다. 개인 키를 안전하게 백업하세요. 잃어버리면 기존 설치 앱이 이후 업데이트를 신뢰할 수 없습니다. 저장소에 올리지 마세요.
+`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`의 버전을 같게 유지하세요. 업데이트 서명 공개 키는 Tauri 설정에 들어 있습니다. 개인 키는 저장소 밖의 `%USERPROFILE%\.tauri\markdown-viewer.key`와 GitHub의 `release` environment에 있는 `TAURI_SIGNING_PRIVATE_KEY` 시크릿에 있으며, `main`과 `v*` 태그에서만 쓸 수 있습니다. 개인 키를 안전하게 백업하세요. 잃어버리면 기존 설치 앱이 이후 업데이트를 신뢰할 수 없습니다. 저장소에 올리지 마세요.
 
-로컬 서명 빌드는 `./scripts/build-release.ps1`로 만들 수 있습니다. `v<version>` 태그를 푸시하면 Windows 릴리스 워크플로가 설치 파일, `.sig`, `latest.json`, SHA-256 체크섬을 GitHub Releases에 게시합니다. 앱은 최신 릴리스의 `latest.json`을 읽습니다.
+로컬 서명 빌드는 `./scripts/build-release.ps1`로 만들 수 있습니다. `v<version>` 태그를 푸시하면 Windows 릴리스 워크플로가 설치 파일, `.sig`, `latest.json`, SHA-256 체크섬을 GitHub Releases에 게시합니다. `main`에서 워크플로를 직접 실행하면 게시하지 않고 서명 빌드만 합니다. 앱은 최신 릴리스의 `latest.json`을 읽습니다.
 
 ## 개발과 기여
 
