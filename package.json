@@ -13,12 +13,12 @@
     "desktop:build:release": "tauri build"
   },
   "devDependencies": {
-    "@fontsource/noto-serif-kr": "5.2.8",
-    "@highlightjs/cdn-assets": "11.11.1",
-    "@tauri-apps/cli": "2.11.5",
+    "@fontsource/noto-serif-kr": "5.3.2",
+    "@highlightjs/cdn-assets": "11.12.0",
+    "@tauri-apps/cli": "2.13.1",
     "dompurify": "3.5.1",
     "katex": "0.19.1",
-    "markdown-it": "14.3.3",
-    "playwright-core": "1.63.0"
+    "markdown-it": "15.1.0",
+    "playwright-core": "1.66.0"
   }
 }
