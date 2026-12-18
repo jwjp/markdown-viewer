@@ -134,6 +134,8 @@
   const noteMeta = (text) => NoteModel.noteMeta(text);
 
   const markdown = window.markdownit({ html: false, linkify: true, typographer: false });
+  // markdown-it 15 turned off bare-domain links (www.example.com); keep them on.
+  markdown.linkify.set({ fuzzyLink: true });
   markdown.core.ruler.after('inline', 'task-list', (state) => {
     for (let index = 0; index < state.tokens.length - 2; index++) {
       const current = state.tokens[index];
