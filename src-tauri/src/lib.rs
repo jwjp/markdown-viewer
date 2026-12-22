@@ -164,20 +164,37 @@ fn skip_directory(name: &str) -> bool {
         )
 }
 
+struct WalkState {
+    truncated: bool,
+    file_limit: bool,
+    depth_limit: bool,
+}
+
+struct CollectedLibrary {
+    root: PathBuf,
+    paths: Vec<PathBuf>,
+    truncated: bool,
+    file_limit: bool,
+    depth_limit: bool,
+}
+
 fn list_library(directory: &Path) -> Result<LibraryListing, String> {
-    let (root, paths, truncated) = collect_markdown(directory)?;
-    let files = paths
+    let collected = collect_markdown(directory)?;
+    let files = collected
+        .paths
         .iter()
-        .map(|path| file_with_title(&root, path))
+        .map(|path| file_with_title(&collected.root, path))
         .collect();
     Ok(LibraryListing {
-        root: root.to_string_lossy().into_owned(),
+        root: collected.root.to_string_lossy().into_owned(),
         files,
-        truncated,
+        truncated: collected.truncated,
+        file_limit: collected.file_limit,
+        depth_limit: collected.depth_limit,
     })
 }
 
-fn collect_markdown(directory: &Path) -> Result<(PathBuf, Vec<PathBuf>, bool), String> {
+fn collect_markdown(directory: &Path) -> Result<CollectedLibrary, String> {
     let root = directory
         .canonicalize()
         .map_err(|error| error.to_string())?;
@@ -186,14 +203,24 @@ fn collect_markdown(directory: &Path) -> Result<(PathBuf, Vec<PathBuf>, bool), S
     }
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
-    let mut truncated = false;
-    walk_library(&root, &root, 0, &mut paths, &mut seen, &mut truncated)?;
+    let mut state = WalkState {
+        truncated: false,
+        file_limit: false,
+        depth_limit: false,
+    };
+    walk_library(&root, &root, 0, &mut paths, &mut seen, &mut state)?;
     paths.sort_by(|left, right| {
         relative_path(&root, left)
             .to_lowercase()
             .cmp(&relative_path(&root, right).to_lowercase())
     });
-    Ok((root, paths, truncated))
+    Ok(CollectedLibrary {
+        root,
+        paths,
+        truncated: state.truncated,
+        file_limit: state.file_limit,
+        depth_limit: state.depth_limit,
+    })
 }
 
 fn walk_library(
@@ -202,13 +229,16 @@ fn walk_library(
     depth: u32,
     files: &mut Vec<PathBuf>,
     seen: &mut HashSet<PathBuf>,
-    truncated: &mut bool,
+    state: &mut WalkState,
 ) -> Result<(), String> {
     if files.len() >= MAX_LIBRARY_FILES {
-        *truncated = true;
+        state.truncated = true;
+        state.file_limit = true;
         return Ok(());
     }
     if depth > MAX_LIBRARY_DEPTH {
+        state.truncated = true;
+        state.depth_limit = true;
         return Ok(());
     }
     let canonical = match directory.canonicalize() {
@@ -224,7 +254,8 @@ fn walk_library(
     paths.sort_by_key(|entry| entry.file_name());
     for entry in paths {
         if files.len() >= MAX_LIBRARY_FILES {
-            *truncated = true;
+            state.truncated = true;
+            state.file_limit = true;
             break;
         }
         let name = entry.file_name();
@@ -244,14 +275,14 @@ fn walk_library(
                 continue;
             }
             if target.is_dir() {
-                walk_library(root, &target, depth + 1, files, seen, truncated)?;
+                walk_library(root, &target, depth + 1, files, seen, state)?;
             } else if is_markdown(&target) {
                 files.push(target);
             }
             continue;
         }
         if file_type.is_dir() {
-            walk_library(root, &path, depth + 1, files, seen, truncated)?;
+            walk_library(root, &path, depth + 1, files, seen, state)?;
         } else if file_type.is_file() && is_markdown(&path) {
             let Ok(canonical_file) = path.canonicalize() else {
                 continue;
@@ -302,6 +333,7 @@ struct FolderIndex {
     signature: u64,
     listing: LibraryListing,
     texts: Vec<Option<String>>,
+    partial_index: bool,
 }
 
 struct TextCache {
@@ -344,49 +376,58 @@ fn content_signature(paths: &[PathBuf]) -> u64 {
 fn with_folder_index<T>(
     cache: &TextCache,
     directory: &Path,
-    visit: impl FnOnce(&LibraryListing, &[Option<String>]) -> T,
+    visit: impl FnOnce(&LibraryListing, &[Option<String>], bool) -> T,
 ) -> Result<T, String> {
-    let (root, paths, truncated) = collect_markdown(directory)?;
-    let signature = content_signature(&paths);
+    let collected = collect_markdown(directory)?;
+    let signature = content_signature(&collected.paths);
     let mut slot = cache.slot.lock().map_err(|error| error.to_string())?;
     let current = matches!(
         slot.as_ref(),
-        Some(saved) if saved.root == root && saved.signature == signature
+        Some(saved) if saved.root == collected.root && saved.signature == signature
     );
     if !current {
-        let mut files = Vec::with_capacity(paths.len());
-        let mut texts = Vec::with_capacity(paths.len());
+        let mut files = Vec::with_capacity(collected.paths.len());
+        let mut texts = Vec::with_capacity(collected.paths.len());
         let mut budget = MAX_INDEX_CHARS;
-        let count = paths.len();
-        for (index, path) in paths.iter().enumerate() {
+        let mut partial_index = false;
+        let count = collected.paths.len();
+        for (index, path) in collected.paths.iter().enumerate() {
             cache.reads.fetch_add(1, Ordering::Relaxed);
-            let text = read_search_text(path);
-            let (title, tags, aliases) = text.as_deref().map(note_meta).unwrap_or_else(|| {
-                (String::new(), Vec::new(), Vec::new())
-            });
-            let stored = text.map(|value| {
+            let read = read_search_text(path);
+            let (title, tags, aliases) = read
+                .as_ref()
+                .map(|note| note_meta(&note.text))
+                .unwrap_or_else(|| (String::new(), Vec::new(), Vec::new()));
+            let stored = read.map(|note| {
                 let limit = indexed_limit(budget, count.saturating_sub(index));
-                let kept = take_chars(value, limit);
+                let full_count = note.text.chars().count();
+                let kept = take_chars(note.text, limit);
+                if note.cut || kept.chars().count() < full_count {
+                    partial_index = true;
+                }
                 budget = budget.saturating_sub(kept.chars().count());
                 kept
             });
             texts.push(stored);
-            files.push(library_file(&root, path, title, tags, aliases));
+            files.push(library_file(&collected.root, path, title, tags, aliases));
         }
-        let root_name = root.to_string_lossy().into_owned();
+        let root_name = collected.root.to_string_lossy().into_owned();
         *slot = Some(FolderIndex {
-            root,
+            root: collected.root,
             signature,
             listing: LibraryListing {
                 root: root_name,
                 files,
-                truncated,
+                truncated: collected.truncated,
+                file_limit: collected.file_limit,
+                depth_limit: collected.depth_limit,
             },
             texts,
+            partial_index,
         });
     }
     let saved = slot.as_ref().expect("folder index");
-    Ok(visit(&saved.listing, &saved.texts))
+    Ok(visit(&saved.listing, &saved.texts, saved.partial_index))
 }
 
 fn note_meta_at(path: &Path) -> (String, Vec<String>, Vec<String>) {
@@ -732,21 +773,30 @@ fn take_chars(text: String, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-fn read_search_text(path: &Path) -> Option<String> {
+struct SearchText {
+    text: String,
+    cut: bool,
+}
+
+fn read_search_text(path: &Path) -> Option<SearchText> {
     let metadata = fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > MAX_DOCUMENT_BYTES {
         return None;
     }
     let file = fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
-    let truncated = metadata.len() > MAX_SEARCH_PREFIX;
+    let prefix_cut = metadata.len() > MAX_SEARCH_PREFIX;
     file.take(MAX_SEARCH_PREFIX).read_to_end(&mut bytes).ok()?;
-    let text = if truncated {
+    let text = if prefix_cut {
         decode_truncated(&bytes)?
     } else {
         decode_text(&bytes).ok()?
     };
-    Some(text.chars().take(MAX_SEARCH_CHARS).collect())
+    let count = text.chars().count();
+    Some(SearchText {
+        text: text.chars().take(MAX_SEARCH_CHARS).collect(),
+        cut: prefix_cut || count > MAX_SEARCH_CHARS,
+    })
 }
 
 fn utf8_trimmed(bytes: &[u8]) -> Option<&str> {
@@ -861,34 +911,48 @@ fn search_in_library(
     directory: &Path,
     query: &str,
     cache: &TextCache,
-) -> Result<Vec<SearchHit>, String> {
+) -> Result<SearchReport, String> {
     let query = query.trim();
     if query.chars().count() < 2 {
-        return Ok(Vec::new());
+        return Ok(SearchReport {
+            hits: Vec::new(),
+            hit_limit: false,
+            partial_index: false,
+        });
     }
     let needle = lowercase_chars(query);
-    with_folder_index(cache, directory, |listing, texts| {
+    with_folder_index(cache, directory, |listing, texts, partial_index| {
         let mut hits = Vec::new();
+        let mut hit_limit = false;
         for (file, text) in listing.files.iter().zip(texts.iter()) {
             if hits.len() >= MAX_SEARCH_HITS {
+                hit_limit = true;
                 break;
             }
             let Some(text) = text else {
                 continue;
             };
             for (line, snippet) in find_in_text(text, &needle) {
+                if hits.len() >= MAX_SEARCH_HITS {
+                    hit_limit = true;
+                    break;
+                }
                 hits.push(SearchHit {
                     path: file.path.clone(),
                     relative: file.relative.clone(),
                     line,
                     snippet,
                 });
-                if hits.len() >= MAX_SEARCH_HITS {
-                    break;
-                }
+            }
+            if hit_limit {
+                break;
             }
         }
-        hits
+        SearchReport {
+            hits,
+            hit_limit,
+            partial_index,
+        }
     })
 }
 
@@ -910,17 +974,84 @@ fn normalize_wiki_target(value: &str) -> String {
     text
 }
 
+struct WikiResolution {
+    index: usize,
+    ambiguous: bool,
+}
+
 fn resolve_wiki_target(files: &[LibraryFile], from_relative: &str, target: &str) -> Option<usize> {
+    resolve_wiki(files, from_relative, target).map(|found| found.index)
+}
+
+fn wiki_choice(
+    files: &[LibraryFile],
+    from_relative: &str,
+    matches: Vec<usize>,
+) -> Option<WikiResolution> {
+    if matches.is_empty() {
+        return None;
+    }
+    if matches.len() == 1 {
+        return Some(WikiResolution {
+            index: matches[0],
+            ambiguous: false,
+        });
+    }
+    let from_dir = from_relative
+        .rsplit_once('/')
+        .map(|(dir, _)| dir)
+        .unwrap_or("");
+    let same: Vec<usize> = matches
+        .iter()
+        .copied()
+        .filter(|index| {
+            let relative = files[*index].relative.replace('\\', "/");
+            let dir = relative.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+            dir == from_dir
+        })
+        .collect();
+    let pool = if same.is_empty() { &matches } else { &same };
+    let index = pool.iter().copied().min_by(|left, right| {
+        let left_name = &files[*left].relative;
+        let right_name = &files[*right].relative;
+        left_name
+            .len()
+            .cmp(&right_name.len())
+            .then(left_name.cmp(right_name))
+    })?;
+    Some(WikiResolution {
+        index,
+        ambiguous: pool.len() > 1,
+    })
+}
+
+fn resolve_wiki(files: &[LibraryFile], from_relative: &str, target: &str) -> Option<WikiResolution> {
     let wanted = normalize_wiki_target(target);
     if wanted.is_empty() {
         return None;
     }
     let wanted_key = strip_md_ext(&wanted).to_lowercase();
     if wanted.contains('/') {
-        return files.iter().position(|file| {
-            let relative = file.relative.replace('\\', "/");
-            relative == wanted || strip_md_ext(&relative).to_lowercase() == wanted_key
-        });
+        let exact: Vec<usize> = files
+            .iter()
+            .enumerate()
+            .filter_map(|(index, file)| {
+                (file.relative.replace('\\', "/") == wanted).then_some(index)
+            })
+            .collect();
+        let matches = if exact.is_empty() {
+            files
+                .iter()
+                .enumerate()
+                .filter_map(|(index, file)| {
+                    let relative = file.relative.replace('\\', "/");
+                    (strip_md_ext(&relative).to_lowercase() == wanted_key).then_some(index)
+                })
+                .collect()
+        } else {
+            exact
+        };
+        return wiki_choice(files, from_relative, matches);
     }
     let base = wanted_key;
     let mut matches: Vec<usize> = files
@@ -942,34 +1073,7 @@ fn resolve_wiki_target(files: &[LibraryFile], from_relative: &str, target: &str)
             })
             .collect();
     }
-    if matches.is_empty() {
-        return None;
-    }
-    if matches.len() == 1 {
-        return Some(matches[0]);
-    }
-    let from_dir = from_relative
-        .rsplit_once('/')
-        .map(|(dir, _)| dir)
-        .unwrap_or("");
-    let same: Vec<usize> = matches
-        .iter()
-        .copied()
-        .filter(|index| {
-            let relative = files[*index].relative.replace('\\', "/");
-            let dir = relative.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
-            dir == from_dir
-        })
-        .collect();
-    let pool = if same.is_empty() { &matches } else { &same };
-    pool.iter().copied().min_by(|left, right| {
-        let left_name = &files[*left].relative;
-        let right_name = &files[*right].relative;
-        left_name
-            .len()
-            .cmp(&right_name.len())
-            .then(left_name.cmp(right_name))
-    })
+    wiki_choice(files, from_relative, matches)
 }
 
 fn mask_inline_code(line: &str) -> String {
@@ -1089,19 +1193,24 @@ fn backlinks_for(
     directory: &Path,
     document: &Path,
     cache: &TextCache,
-) -> Result<Vec<BacklinkHit>, String> {
+) -> Result<BacklinkReport, String> {
     let document = document.canonicalize().map_err(|error| error.to_string())?;
-    with_folder_index(cache, directory, |listing, texts| {
+    with_folder_index(cache, directory, |listing, texts, _partial| {
         let Some(current) = listing
             .files
             .iter()
             .position(|file| Path::new(&file.path) == document)
         else {
-            return Vec::new();
+            return BacklinkReport {
+                hits: Vec::new(),
+                hit_limit: false,
+            };
         };
         let mut hits = Vec::new();
+        let mut hit_limit = false;
         for (index, file) in listing.files.iter().enumerate() {
             if hits.len() >= MAX_BACKLINKS {
+                hit_limit = true;
                 break;
             }
             if index == current {
@@ -1126,7 +1235,7 @@ fn backlinks_for(
                 }
             }
         }
-        hits
+        BacklinkReport { hits, hit_limit }
     })
 }
 
@@ -1167,6 +1276,8 @@ struct LibraryListing {
     root: String,
     files: Vec<LibraryFile>,
     truncated: bool,
+    file_limit: bool,
+    depth_limit: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -1178,11 +1289,24 @@ struct SearchHit {
 }
 
 #[derive(serde::Serialize)]
+struct SearchReport {
+    hits: Vec<SearchHit>,
+    hit_limit: bool,
+    partial_index: bool,
+}
+
+#[derive(serde::Serialize)]
 struct BacklinkHit {
     path: String,
     relative: String,
     line: usize,
     snippet: String,
+}
+
+#[derive(serde::Serialize)]
+struct BacklinkReport {
+    hits: Vec<BacklinkHit>,
+    hit_limit: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -1287,7 +1411,7 @@ fn search_library(
     directory: String,
     query: String,
     cache: State<'_, TextCache>,
-) -> Result<Vec<SearchHit>, String> {
+) -> Result<SearchReport, String> {
     search_in_library(Path::new(&directory), &query, &cache)
 }
 
@@ -1296,7 +1420,7 @@ fn backlinks(
     directory: String,
     document_path: String,
     cache: State<'_, TextCache>,
-) -> Result<Vec<BacklinkHit>, String> {
+) -> Result<BacklinkReport, String> {
     backlinks_for(Path::new(&directory), Path::new(&document_path), &cache)
 }
 
@@ -1492,16 +1616,19 @@ mod tests {
         fs::write(dir.join("node_modules").join("skip.md"), "Token hidden").unwrap();
 
         let hits = search_in_library(&dir, "TOKEN", &TextCache::default()).unwrap();
-        assert_eq!(hits.len(), 4);
-        assert!(hits.iter().all(|hit| hit.relative == "a.md"));
-        assert_eq!(hits[0].line, 1);
-        assert_eq!(hits[1].line, 2);
-        assert!(hits[0].snippet.to_lowercase().contains("token"));
+        assert_eq!(hits.hits.len(), 4);
+        assert!(hits.hits.iter().all(|hit| hit.relative == "a.md"));
+        assert_eq!(hits.hits[0].line, 1);
+        assert_eq!(hits.hits[1].line, 2);
+        assert!(hits.hits[0].snippet.to_lowercase().contains("token"));
+        assert!(!hits.hit_limit);
         assert!(search_in_library(&dir, "t", &TextCache::default())
             .unwrap()
+            .hits
             .is_empty());
         assert!(search_in_library(&dir, "   ", &TextCache::default())
             .unwrap()
+            .hits
             .is_empty());
         let _ = fs::remove_dir_all(dir);
     }
@@ -1530,21 +1657,25 @@ mod tests {
 
         let from_nested = backlinks_for(&dir, &target, &TextCache::default()).unwrap();
         let nested_names: Vec<_> = from_nested
+            .hits
             .iter()
             .map(|hit| hit.relative.as_str())
             .collect();
         assert_eq!(nested_names, vec!["nested/linker.md", "pointer.md"]);
-        assert_eq!(from_nested[0].line, 1);
-        assert!(from_nested[0].snippet.contains("[[Alpha"));
+        assert_eq!(from_nested.hits[0].line, 1);
+        assert!(from_nested.hits[0].snippet.contains("[[Alpha"));
         assert!(from_nested
+            .hits
             .iter()
             .all(|hit| hit.relative != "nested/Alpha.md"));
+        assert!(!from_nested.hit_limit);
 
         let from_root = backlinks_for(&dir, &dir.join("Alpha.md"), &TextCache::default()).unwrap();
-        assert_eq!(from_root.len(), 1);
-        assert_eq!(from_root[0].relative, "elsewhere.md");
+        assert_eq!(from_root.hits.len(), 1);
+        assert_eq!(from_root.hits[0].relative, "elsewhere.md");
         assert!(backlinks_for(&dir, &dir.join("code.md"), &TextCache::default())
             .unwrap()
+            .hits
             .is_empty());
 
         fs::write(
@@ -1555,8 +1686,8 @@ mod tests {
         fs::write(dir.join("alias-linker.md"), "See [[Nickname]]\n").unwrap();
         let from_alias =
             backlinks_for(&dir, &dir.join("alias-target.md"), &TextCache::default()).unwrap();
-        assert_eq!(from_alias.len(), 1);
-        assert_eq!(from_alias[0].relative, "alias-linker.md");
+        assert_eq!(from_alias.hits.len(), 1);
+        assert_eq!(from_alias.hits[0].relative, "alias-linker.md");
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1721,6 +1852,89 @@ mod tests {
                 .collect();
             assert_eq!(found, expected, "{name}");
         }
+        let limits = &fixtures["limits"];
+        assert_eq!(MAX_LIBRARY_FILES, limits["libraryFiles"].as_u64().unwrap() as usize);
+        assert_eq!(MAX_LIBRARY_DEPTH, limits["libraryDepth"].as_u64().unwrap() as u32);
+        assert_eq!(MAX_SEARCH_HITS, limits["searchHits"].as_u64().unwrap() as usize);
+        assert_eq!(MAX_HITS_PER_FILE, limits["hitsPerFile"].as_u64().unwrap() as usize);
+        assert_eq!(MAX_BACKLINKS, limits["backlinks"].as_u64().unwrap() as usize);
+        assert_eq!(MAX_SEARCH_CHARS, limits["searchChars"].as_u64().unwrap() as usize);
+        assert_eq!(MAX_INDEX_CHARS, limits["indexChars"].as_u64().unwrap() as usize);
+        assert_eq!(MIN_INDEXED_CHARS, limits["indexFloor"].as_u64().unwrap() as usize);
+        for case in fixtures["index"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let budget = case["budget"].as_u64().unwrap() as usize;
+            let files_left = case["filesLeft"].as_u64().unwrap() as usize;
+            let limit = case["limit"].as_u64().unwrap() as usize;
+            assert_eq!(indexed_limit(budget, files_left), limit, "{name}");
+        }
+        for case in fixtures["search"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let found = find_in_text(
+                case["text"].as_str().unwrap(),
+                &lowercase_chars(case["query"].as_str().unwrap()),
+            );
+            let expected = case["hits"].as_array().unwrap();
+            assert_eq!(found.len(), expected.len(), "{name}");
+            for (hit, item) in found.iter().zip(expected.iter()) {
+                assert_eq!(hit.0, item["line"].as_u64().unwrap() as usize, "{name}");
+                assert_eq!(hit.1, item["snippet"].as_str().unwrap(), "{name}");
+            }
+        }
+        for case in fixtures["wiki"].as_array().unwrap() {
+            if case.get("ambiguous").is_none() {
+                continue;
+            }
+            let name = case["name"].as_str().unwrap();
+            let files: Vec<LibraryFile> = case["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| LibraryFile {
+                    name: file["name"].as_str().unwrap().to_string(),
+                    path: String::new(),
+                    relative: file["relative"].as_str().unwrap().to_string(),
+                    title: String::new(),
+                    tags: Vec::new(),
+                    aliases: file
+                        .get("aliases")
+                        .and_then(|value| value.as_array())
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|item| item.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+                .collect();
+            let found = resolve_wiki(
+                &files,
+                case["from"].as_str().unwrap(),
+                case["target"].as_str().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(found.ambiguous, case["ambiguous"].as_bool().unwrap(), "{name}");
+        }
+    }
+
+    #[test]
+    fn deep_folders_are_marked_when_left_out() {
+        let dir = scratch_dir();
+        let mut deep = dir.clone();
+        for name in ["a", "b", "c", "d", "e", "f", "g", "h", "i"] {
+            deep.push(name);
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("late.md"), "# Late\n").unwrap();
+        fs::write(dir.join("root.md"), "# Root\n").unwrap();
+        let listing = list_library(&dir).unwrap();
+        assert!(listing.files.iter().any(|file| file.name == "root.md"));
+        assert!(listing.files.iter().all(|file| file.name != "late.md"));
+        assert!(listing.depth_limit);
+        assert!(listing.truncated);
+        assert!(!listing.file_limit);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1747,14 +1961,21 @@ mod tests {
         }
         fs::write(dir.join("many.md"), repeated).unwrap();
         let hits = search_in_library(&dir, "token", &TextCache::default()).unwrap();
-        assert_eq!(hits.len(), 5);
+        assert_eq!(hits.hits.len(), 5);
+        assert!(!hits.hit_limit);
 
         let mut long = "a\n".repeat(90_000);
         long.push_str("unique-late-token\n");
         fs::write(dir.join("long.md"), long).unwrap();
         let late = search_in_library(&dir, "unique-late-token", &TextCache::default()).unwrap();
-        assert_eq!(late.len(), 1);
-        assert!(late[0].line > 80_000, "line {}", late[0].line);
+        assert_eq!(late.hits.len(), 1);
+        assert!(late.hits[0].line > 80_000, "line {}", late.hits[0].line);
+        assert!(!late.partial_index);
+
+        fs::write(dir.join("huge.md"), format!("findme\n{}", "z".repeat(200_001))).unwrap();
+        let cut = search_in_library(&dir, "findme", &TextCache::default()).unwrap();
+        assert_eq!(cut.hits.len(), 1);
+        assert!(cut.partial_index);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1767,12 +1988,12 @@ mod tests {
         let cache = TextCache::default();
 
         let found = search_in_library(&dir, "first", &cache).unwrap();
-        assert_eq!(found.len(), 1);
+        assert_eq!(found.hits.len(), 1);
         let reads = cache.reads.load(Ordering::Relaxed);
         assert!(reads >= 2, "both notes are read to build the index");
 
-        assert_eq!(search_in_library(&dir, "first", &cache).unwrap().len(), 1);
-        assert_eq!(backlinks_for(&dir, &target, &cache).unwrap().len(), 1);
+        assert_eq!(search_in_library(&dir, "first", &cache).unwrap().hits.len(), 1);
+        assert_eq!(backlinks_for(&dir, &target, &cache).unwrap().hits.len(), 1);
         assert_eq!(cache.reads.load(Ordering::Relaxed), reads);
 
         fs::write(
@@ -1780,8 +2001,8 @@ mod tests {
             "See [[target-note]]\nsecond token is longer\n",
         )
         .unwrap();
-        assert!(search_in_library(&dir, "first", &cache).unwrap().is_empty());
-        assert_eq!(search_in_library(&dir, "second", &cache).unwrap().len(), 1);
+        assert!(search_in_library(&dir, "first", &cache).unwrap().hits.is_empty());
+        assert_eq!(search_in_library(&dir, "second", &cache).unwrap().hits.len(), 1);
         assert!(cache.reads.load(Ordering::Relaxed) > reads);
         let _ = fs::remove_dir_all(dir);
     }

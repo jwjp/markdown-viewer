@@ -6,9 +6,6 @@
   const invoke = window.__TAURI__?.core?.invoke;
   const FONT_SIZES = [15, 16, 17, 18, 20, 22];
   const MEASURES = { narrow: '680px', normal: '820px', wide: '1080px' };
-  const ALERTS = {
-    NOTE: 'note', TIP: 'tip', IMPORTANT: 'important', WARNING: 'warning', CAUTION: 'caution'
-  };
   const ALERT_KEYS = {
     note: 'alertNote', tip: 'alertTip', important: 'alertImportant', warning: 'alertWarning', caution: 'alertCaution'
   };
@@ -18,66 +15,7 @@
     ['This document is not UTF-8 encoded', 'encoding'],
     ['This document is not UTF-8, UTF-16, or Korean (CP949) text', 'encoding']
   ]);
-  const words = {
-    en: {
-      private: 'Files stay local', themeLight: 'Switch to light theme', themeDark: 'Switch to dark theme', themeSystem: 'Use the system theme',
-      open: 'Open file', openFolder: 'Open folder', preview: 'Preview', source: 'Source',
-      checkUpdates: 'Check for updates', checkingUpdates: 'Checking…', updateAvailable: 'Version {version} is ready to install.',
-      installUpdate: 'Install update', installingUpdate: 'Installing the update…', noUpdate: 'You have the latest version.',
-      updateFailed: 'Could not check for updates. Check your connection and try again.',
-      installFailed: 'The update could not be installed. Please try again.', dismissUpdate: 'Dismiss update notice',
-      search: 'Find in document', outline: 'Outline', contents: 'Contents', files: 'Files', onThisPage: 'On this page',
-      eyebrow: 'A clear place to read', welcomeTitle: 'Your Markdown, beautifully readable.',
-      welcomeCopy: 'Open a Markdown file or a folder of notes. Your documents stay on this device.',
-      choose: 'Choose a Markdown file', formats: 'Supports .md and .markdown · UTF-8, UTF-16, or CP949 · Up to 10 MB',
-      drop: 'Drop Markdown file to open', invalid: 'Choose a .md or .markdown file.', large: 'The document exceeds the 10 MB limit.',
-      encoding: 'This document is not UTF-8, UTF-16, or Korean (CP949) text.', emptyOutline: 'No headings in this document',
-      noMatches: 'No matches', imageUnavailable: 'Image unavailable', words: 'words', lines: 'lines',
-      back: 'Back', forward: 'Forward', smaller: 'Smaller text', larger: 'Larger text',
-      widthNarrow: 'Narrow width', widthNormal: 'Normal width', widthWide: 'Wide width', print: 'Print',
-      focus: 'Focus', focusExit: 'Show the bars', closeImage: 'Close image', previousImage: 'Previous image', nextImage: 'Next image',
-      copyCode: 'Copy', copied: 'Copied', copyFailed: 'Could not copy the code.',
-      recent: 'Recent files', returnToDocument: 'Return to document', emptyFolder: 'That folder has no Markdown files.',
-      libraryTruncated: 'Showing the first 500 Markdown files.',
-      filterFiles: 'Filter files', filterTags: 'Filter by tag', searching: 'Searching…', noFileHits: 'No matches in this folder',
-      quickJump: 'Jump', quickSwitch: 'Open a note', quickSwitchHint: 'Open a note (Ctrl+K)',
-      quickSwitchPlaceholder: 'Title, file, or tag', quickSwitchEmpty: 'No matching notes',
-      peekOpen: 'Open this note',
-      missingNote: 'That note is not in this folder.', footnoteBack: 'Back to reference',
-      backlinks: 'Linked from', outgoing: 'Links',
-      previousMatch: 'Previous match', nextMatch: 'Next match',
-      alertNote: 'Note', alertTip: 'Tip', alertImportant: 'Important', alertWarning: 'Warning', alertCaution: 'Caution'
-    },
-    ko: {
-      private: '파일은 내 기기에', themeLight: '밝은 테마로 전환', themeDark: '어두운 테마로 전환', themeSystem: '시스템 테마로 전환',
-      open: '파일 열기', openFolder: '폴더 열기', preview: '미리보기', source: '원문',
-      checkUpdates: '업데이트 확인', checkingUpdates: '확인 중…', updateAvailable: '버전 {version} 업데이트를 설치할 수 있습니다.',
-      installUpdate: '업데이트 설치', installingUpdate: '업데이트를 설치하는 중…', noUpdate: '최신 버전입니다.',
-      updateFailed: '업데이트를 확인할 수 없습니다. 연결을 확인하고 다시 시도하세요.',
-      installFailed: '업데이트를 설치하지 못했습니다. 다시 시도하세요.', dismissUpdate: '업데이트 알림 닫기',
-      search: '문서에서 찾기', outline: '목차', contents: '내용', files: '파일', onThisPage: '이 문서의 목차',
-      eyebrow: '읽기에 집중하는 공간', welcomeTitle: '마크다운을 편안하게 읽으세요.',
-      welcomeCopy: '마크다운 파일이나 노트 폴더를 여세요. 문서는 기기 밖으로 전송되지 않습니다.',
-      choose: '마크다운 파일 선택', formats: '.md 및 .markdown · UTF-8, UTF-16, CP949 · 최대 10 MB',
-      drop: '마크다운 파일을 놓아 여세요', invalid: '.md 또는 .markdown 파일을 선택하세요.', large: '문서 크기가 10 MB를 초과합니다.',
-      encoding: 'UTF-8, UTF-16, CP949로 읽을 수 있는 문서가 아닙니다.', emptyOutline: '이 문서에는 제목이 없습니다',
-      noMatches: '검색 결과 없음', imageUnavailable: '이미지를 표시할 수 없음', words: '단어', lines: '줄',
-      back: '뒤로', forward: '앞으로', smaller: '글자 작게', larger: '글자 크게',
-      widthNarrow: '좁은 폭', widthNormal: '보통 폭', widthWide: '넓은 폭', print: '인쇄',
-      focus: '집중', focusExit: '막대 보기', closeImage: '이미지 닫기', previousImage: '이전 그림', nextImage: '다음 그림',
-      copyCode: '복사', copied: '복사함', copyFailed: '코드를 복사하지 못했습니다.',
-      recent: '최근 파일', returnToDocument: '문서로 돌아가기', emptyFolder: '이 폴더에는 마크다운 파일이 없습니다.',
-      libraryTruncated: '앞부분 500개의 마크다운 파일만 표시합니다.',
-      filterFiles: '파일 필터', filterTags: '태그로 거르기', searching: '검색 중…', noFileHits: '폴더에서 찾지 못했습니다',
-      quickJump: '이동', quickSwitch: '노트 열기', quickSwitchHint: '노트 열기 (Ctrl+K)',
-      quickSwitchPlaceholder: '제목, 파일, 태그', quickSwitchEmpty: '일치하는 노트가 없습니다',
-      peekOpen: '이 노트 열기',
-      missingNote: '이 폴더에서 노트를 찾지 못했습니다.', footnoteBack: '본문으로 돌아가기',
-      backlinks: '연결된 노트', outgoing: '연결한 노트',
-      previousMatch: '이전 검색 결과', nextMatch: '다음 검색 결과',
-      alertNote: '참고', alertTip: '팁', alertImportant: '중요', alertWarning: '주의', alertCaution: '경고'
-    }
-  };
+  const words = UI_TEXT;
 
   let language = localStorage.getItem('markdown-viewer-language') === 'ko' ? 'ko' : 'en';
   let themePreference = localStorage.getItem('markdown-viewer-theme');
@@ -106,6 +44,9 @@
   let collapsedFolders = new Set();
   let activeTag = '';
   let libraryTruncated = false;
+  let libraryFileLimit = false;
+  let libraryDepthLimit = false;
+  let backlinkReport = { hits: [], hitLimit: false };
   let webRoot = null;
   let objectUrls = [];
   let spyPaused = false;
@@ -133,277 +74,15 @@
   let keepSearchScroll = false;
   const noteMeta = (text) => NoteModel.noteMeta(text);
 
-  const markdown = window.markdownit({ html: false, linkify: true, typographer: false });
-  // markdown-it 15 turned off bare-domain links (www.example.com); keep them on.
-  markdown.linkify.set({ fuzzyLink: true });
-  markdown.core.ruler.after('inline', 'task-list', (state) => {
-    for (let index = 0; index < state.tokens.length - 2; index++) {
-      const current = state.tokens[index];
-      if (current.type !== 'list_item_open' || state.tokens[index + 1].type !== 'paragraph_open') continue;
-      const inline = state.tokens[index + 2];
-      const first = inline.children?.[0];
-      const match = first?.type === 'text' && /^\[([ xX])\]\s+/.exec(first.content);
-      if (!match) continue;
-      current.attrJoin('class', 'task-list-item');
-      first.content = first.content.slice(match[0].length);
-      const checkbox = new state.Token('html_inline', '', 0);
-      checkbox.content = `<input type="checkbox" disabled${match[1].toLowerCase() === 'x' ? ' checked' : ''} aria-label="Task"> `;
-      inline.children.unshift(checkbox);
+  let diagramSources = [];
+  let diagramsOn = localStorage.getItem('markdown-viewer-mermaid') === 'on';
+  const markdown = createMarkdownEngine((key) => words[language][key], {
+    diagrams: () => diagramsOn,
+    holdDiagram(source) {
+      diagramSources.push(source);
+      return String(diagramSources.length - 1);
     }
   });
-  markdown.core.ruler.after('task-list', 'alerts', (state) => {
-    for (let index = 0; index < state.tokens.length - 2; index++) {
-      if (state.tokens[index].type !== 'blockquote_open') continue;
-      const inline = state.tokens[index + 2];
-      const first = inline?.type === 'inline' ? inline.children?.[0] : null;
-      const match = first?.type === 'text' && /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/.exec(first.content);
-      if (!match) continue;
-      const kind = ALERTS[match[1]];
-      state.tokens[index].attrJoin('class', `alert alert-${kind}`);
-      first.content = first.content.slice(match[0].length);
-      const title = new state.Token('html_inline', '', 0);
-      title.content = `<span class="alert-title" data-alert="${kind}"></span>`;
-      inline.children.unshift(title);
-    }
-  });
-  markdown.renderer.rules.fence = (tokens, index) => {
-    const token = tokens[index];
-    const info = (token.info || '').trim().split(/\s+/)[0] || '';
-    const label = markdown.utils.escapeHtml(info);
-    let body = markdown.utils.escapeHtml(token.content);
-    const known = info && window.hljs?.getLanguage(info);
-    if (known) {
-      try {
-        body = window.hljs.highlight(token.content, { language: info, ignoreIllegals: true }).value;
-      } catch { /* Keep the escaped source when a grammar fails. */ }
-    }
-    const safeClass = known && /^[\w#+.-]+$/.test(info) ? `hljs language-${info}` : 'hljs';
-    return `<div class="code-block"><div class="code-bar"><span class="code-lang">${label}</span><button type="button" class="code-copy" data-i18n="copyCode">${markdown.utils.escapeHtml(t('copyCode'))}</button></div><pre><code class="${safeClass}">${body}</code></pre></div>`;
-  };
-  markdown.renderer.rules.image = (tokens, index, options, env, self) => {
-    const token = tokens[index];
-    const source = token.attrGet('src') || '';
-    const alt = self.renderInlineAsText(token.children || [], options, env);
-    const title = token.attrGet('title') || '';
-    // Images are loaded only from the opened document's folder.
-    if (/^(?:[a-z][a-z\d+.-]*:|\/|\\|#)/i.test(source)) {
-      return `<span class="image-alt">${markdown.utils.escapeHtml(alt)}</span>`;
-    }
-    return `<img data-local-src="${markdown.utils.escapeHtml(source)}" alt="${markdown.utils.escapeHtml(alt)}" title="${markdown.utils.escapeHtml(title)}" loading="lazy">`;
-  };
-
-  const linkDefault = markdown.renderer.rules.link_open || ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
-  markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
-    const token = tokens[index];
-    const href = token.attrGet('href') || '';
-    if (href && !/^(?:https?:|mailto:|#)/i.test(href)) {
-      token.attrSet('data-local-href', href);
-      token.attrSet('href', '#');
-    }
-    return linkDefault(tokens, index, options, env, self);
-  };
-  function pushMath(state, content, display) {
-    const token = state.push(display ? 'math_block' : 'math_inline', display ? 'div' : 'span', 0);
-    token.content = content;
-    token.block = display;
-    return token;
-  }
-  function renderMathToken(tokens, index) {
-    const token = tokens[index];
-    const display = token.block || token.type === 'math_block';
-    const tag = display ? 'div' : 'span';
-    return `<${tag} class="math-pending" data-display="${display ? 'true' : 'false'}">${markdown.utils.escapeHtml(token.content)}</${tag}>`;
-  }
-  markdown.renderer.rules.math_inline = renderMathToken;
-  markdown.renderer.rules.math_block = renderMathToken;
-  markdown.block.ruler.before('fence', 'math_block', (state, startLine, endLine, silent) => {
-    const start = state.bMarks[startLine] + state.tShift[startLine];
-    const line = state.src.slice(start, state.eMarks[startLine]);
-    const marker = line.startsWith('$$') ? '$$' : (line.startsWith('\\[') ? '\\[' : '');
-    if (!marker) return false;
-    const closer = marker === '$$' ? '$$' : '\\]';
-    const rest = line.slice(marker.length);
-    const sameLine = rest.indexOf(closer);
-    if (sameLine !== -1 && rest.slice(sameLine + closer.length).trim() === '') {
-      const content = rest.slice(0, sameLine).trim();
-      if (!content) return false;
-      if (silent) return true;
-      pushMath(state, content, true).map = [startLine, startLine + 1];
-      state.line = startLine + 1;
-      return true;
-    }
-    if (rest.trim() !== '') return false;
-    let next = startLine + 1;
-    for (; next < endLine; next += 1) {
-      const from = state.bMarks[next] + state.tShift[next];
-      if (state.src.slice(from, state.eMarks[next]).trim() === closer) break;
-    }
-    if (next >= endLine) return false;
-    const content = state.getLines(startLine + 1, next, state.blkIndent, false).trim();
-    if (!content) return false;
-    if (silent) return true;
-    pushMath(state, content, true).map = [startLine, next + 1];
-    state.line = next + 1;
-    return true;
-  });
-  markdown.inline.ruler.before('escape', 'math_inline', (state, silent) => {
-    if (state.src.startsWith('\\(', state.pos)) {
-      const end = state.src.indexOf('\\)', state.pos + 2);
-      if (end === -1 || end + 2 > state.posMax) return false;
-      const content = state.src.slice(state.pos + 2, end);
-      if (!content.trim() || content.includes('\n')) return false;
-      if (!silent) pushMath(state, content, false);
-      state.pos = end + 2;
-      return true;
-    }
-    if (state.src.charCodeAt(state.pos) !== 0x24 || state.src.charCodeAt(state.pos + 1) === 0x24) return false;
-    if (state.pos > 0 && state.src.charCodeAt(state.pos - 1) === 0x5C) return false;
-    const opening = state.src.charCodeAt(state.pos + 1);
-    if (opening === 0x20 || opening === 0x09 || opening === 0x0A || Number.isNaN(opening)) return false;
-    for (let end = state.pos + 1; end < state.posMax; end += 1) {
-      const code = state.src.charCodeAt(end);
-      if (code === 0x0A) return false;
-      if (code !== 0x24) continue;
-      const before = state.src.charCodeAt(end - 1);
-      if (before === 0x5C || before === 0x20 || before === 0x09 || state.src.charCodeAt(end + 1) === 0x24) continue;
-      const content = state.src.slice(state.pos + 1, end);
-      if (!content.trim()) return false;
-      if (!silent) pushMath(state, content, false);
-      state.pos = end + 1;
-      return true;
-    }
-    return false;
-  });
-  markdown.inline.ruler.after('backticks', 'note_highlight', (state, silent) => {
-    if (state.pos + 1 >= state.posMax) return false;
-    if (state.src.charCodeAt(state.pos) !== 0x3D || state.src.charCodeAt(state.pos + 1) !== 0x3D) return false;
-    if (state.pos + 2 < state.posMax && state.src.charCodeAt(state.pos + 2) === 0x3D) return false;
-    let end = state.pos + 2;
-    while (end + 1 < state.posMax && state.src.charCodeAt(end) !== 0x0A) {
-      if (state.src.charCodeAt(end) === 0x3D && state.src.charCodeAt(end + 1) === 0x3D && state.src.charCodeAt(end + 2) !== 0x3D) break;
-      end += 1;
-    }
-    if (end + 1 >= state.posMax || state.src.charCodeAt(end) !== 0x3D || state.src.charCodeAt(end + 1) !== 0x3D) return false;
-    const content = state.src.slice(state.pos + 2, end);
-    if (!content.trim()) return false;
-    if (!silent) {
-      const token = state.push('note_highlight', '', 0);
-      token.content = content;
-    }
-    state.pos = end + 2;
-    return true;
-  });
-  markdown.renderer.rules.note_highlight = (tokens, index) => `<span class="note-highlight">${markdown.utils.escapeHtml(tokens[index].content)}</span>`;
-  markdown.inline.ruler.after('emphasis', 'footnote_ref', (state, silent) => {
-    if (!state.env?.footnotes || state.src.charCodeAt(state.pos) !== 0x5B) return false;
-    const match = /^\[\^([\p{L}\p{N}_.-]+)\]/u.exec(state.src.slice(state.pos, Math.min(state.posMax, state.pos + 80)));
-    if (!match || !state.env.footnotes.has(match[1])) return false;
-    if (!silent) {
-      if (!state.env.footnoteOrder) state.env.footnoteOrder = new Map();
-      let number = state.env.footnoteOrder.get(match[1]);
-      if (!number) {
-        number = state.env.footnoteOrder.size + 1;
-        state.env.footnoteOrder.set(match[1], number);
-      }
-      const token = state.push('footnote_ref', '', 0);
-      token.meta = { number };
-    }
-    state.pos += match[0].length;
-    return true;
-  });
-  markdown.renderer.rules.footnote_ref = (tokens, index) => {
-    const number = tokens[index].meta.number;
-    return `<sup class="footnote-ref" id="fnref-${number}"><a href="#fn-${number}">${number}</a></sup>`;
-  };
-  markdown.inline.ruler.before('link', 'wiki_link', (state, silent) => {
-    const max = state.posMax;
-    if (state.pos + 1 >= max || state.src.charCodeAt(state.pos) !== 0x5B || state.src.charCodeAt(state.pos + 1) !== 0x5B) return false;
-    let end = state.pos + 2;
-    while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
-      if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
-      end += 1;
-    }
-    if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
-    const raw = state.src.slice(state.pos + 2, end);
-    const pipe = raw.indexOf('|');
-    const target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
-    let label = (pipe === -1 ? raw : raw.slice(pipe + 1)).trim();
-    if (!target) return false;
-    if (!label) label = target;
-    if (!silent) {
-      const token = state.push('wiki_link', '', 0);
-      token.meta = { target, label };
-    }
-    state.pos = end + 2;
-    return true;
-  });
-  markdown.inline.ruler.before('wiki_link', 'wiki_image', (state, silent) => {
-    const max = state.posMax;
-    if (state.src.charCodeAt(state.pos) !== 0x21) return false;
-    if (state.pos + 2 >= max || state.src.charCodeAt(state.pos + 1) !== 0x5B || state.src.charCodeAt(state.pos + 2) !== 0x5B) return false;
-    let end = state.pos + 3;
-    while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
-      if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
-      end += 1;
-    }
-    if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
-    const raw = state.src.slice(state.pos + 3, end);
-    const pipe = raw.indexOf('|');
-    let target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
-    const hash = target.indexOf('#');
-    if (hash !== -1) target = target.slice(0, hash).trim();
-    target = target.replace(/\\/g, '/');
-    if (!NoteModel.isImageFile(target)) return false;
-    const label = (pipe === -1 ? '' : raw.slice(pipe + 1)).trim() || target.split('/').pop();
-    if (!silent) {
-      const token = state.push('wiki_image', '', 0);
-      token.meta = { source: target, alt: label };
-    }
-    state.pos = end + 2;
-    return true;
-  });
-  markdown.renderer.rules.wiki_image = (tokens, index) => {
-    const { source, alt } = tokens[index].meta;
-    const escape = markdown.utils.escapeHtml;
-    return `<img data-local-src="${escape(source)}" alt="${escape(alt)}" loading="lazy">`;
-  };
-  // A non-image ![[note]] or ![[note#heading]] is an embed. Images stay with wiki_image.
-  // Nested embeds stay wiki links so a note cannot pull another note in again.
-  markdown.inline.ruler.before('wiki_image', 'wiki_embed', (state, silent) => {
-    if (state.env?.embedDepth) return false;
-    const max = state.posMax;
-    if (state.src.charCodeAt(state.pos) !== 0x21) return false;
-    if (state.pos + 2 >= max || state.src.charCodeAt(state.pos + 1) !== 0x5B || state.src.charCodeAt(state.pos + 2) !== 0x5B) return false;
-    let end = state.pos + 3;
-    while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
-      if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
-      end += 1;
-    }
-    if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
-    const raw = state.src.slice(state.pos + 3, end);
-    const pipe = raw.indexOf('|');
-    const target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
-    const filePart = target.split('#')[0].trim();
-    if (!filePart || NoteModel.isImageFile(filePart)) return false;
-    let label = (pipe === -1 ? target : raw.slice(pipe + 1)).trim();
-    if (!label) label = target;
-    if (!silent) {
-      const token = state.push('wiki_embed', '', 0);
-      token.meta = { target, label };
-    }
-    state.pos = end + 2;
-    return true;
-  });
-  markdown.renderer.rules.wiki_embed = (tokens, index) => {
-    const { target, label } = tokens[index].meta;
-    const escape = markdown.utils.escapeHtml;
-    return `<aside class="note-embed" data-embed="${escape(target)}"><a class="wiki-link" data-wiki="${escape(target)}" href="#">${escape(label)}</a></aside>`;
-  };
-  markdown.renderer.rules.wiki_link = (tokens, index) => {
-    const { target, label } = tokens[index].meta;
-    const escape = markdown.utils.escapeHtml;
-    return `<a class="wiki-link" data-wiki="${escape(target)}" href="#">${escape(label)}</a>`;
-  };
 
   function t(key) { return words[language][key]; }
 
@@ -474,6 +153,9 @@
     $('quickSwitchInput').setAttribute('aria-label', t('quickSwitch'));
     if (!$('quickSwitch').hidden) renderQuickSwitch();
     if (folderHits) renderFileHits(folderHits);
+    refreshLibraryNote();
+    renderBacklinks(backlinkReport);
+    refreshDiagramButton();
     if (documentData) {
       buildOutline();
       updateFooter();
@@ -692,9 +374,11 @@
     const footer = $('documentFooter');
     footer.replaceChildren();
     const counts = document.createElement('span');
-    const lineCount = documentData.text.split(/\r\n|\r|\n/).length;
-    const wordCount = documentData.text.trim() ? documentData.text.trim().split(/\s+/u).length : 0;
-    counts.textContent = `${lineCount.toLocaleString()} ${t('lines')} · ${wordCount.toLocaleString()} ${t('words')}`;
+    const body = NoteModel.previewDocument(documentData.text).body;
+    const lineCount = body.split(/\r\n|\r|\n/).length;
+    const charCount = [...body].length;
+    const wordCount = body.trim() ? body.trim().split(/\s+/u).length : 0;
+    counts.textContent = `${lineCount.toLocaleString()} ${t('lines')} · ${charCount.toLocaleString()} ${t('chars')} · ${wordCount.toLocaleString()} ${t('words')}`;
     footer.append(counts);
     const tags = currentLibraryFile()?.tags || [];
     if (!tags.length) return;
@@ -874,13 +558,19 @@
       text = '';
     }
     if (version !== renderVersion) return;
-    const section = hideNoteComments(NoteModel.embedSection(text, heading) || '');
-    if (heading && !section) {
-      markMissing();
+    const section = NoteModel.embedSection(text, heading);
+    if (heading && section.missing) {
+      embed.classList.add('missing-heading');
+      embed.querySelector('a.wiki-link')?.classList.add('wiki-missing-heading');
+      const note = document.createElement('p');
+      note.className = 'embed-note';
+      note.textContent = t('missingHeading');
+      embed.prepend(note);
       return;
     }
+    const embedded = hideNoteComments(section.text || '');
     const env = { footnotes: new Map(), footnoteOrder: new Map(), embedDepth: 1 };
-    const safe = DOMPurify.sanitize(markdown.render(section || '', env), {
+    const safe = DOMPurify.sanitize(markdown.render(embedded, env), {
       USE_PROFILES: { html: true },
       FORBID_ATTR: ['style'],
       RETURN_DOM_FRAGMENT: true
@@ -889,6 +579,12 @@
     const body = document.createElement('div');
     body.className = 'note-embed-body';
     body.append(safe);
+    if (section.truncated) {
+      const note = document.createElement('p');
+      note.className = 'embed-note';
+      note.textContent = t('embedTruncated');
+      body.append(note);
+    }
     const docAttr = file.path || String(file.relative || '').replace(/\\/g, '/');
     if (docAttr) {
       for (const image of body.querySelectorAll('img[data-local-src]')) image.dataset.localDoc = docAttr;
@@ -900,6 +596,7 @@
     link.textContent = fileLabel(file);
     embed.replaceChildren(body, link);
     renderMath(body);
+    mountDiagrams(body, version);
     localizeAlerts();
     markWikiLinks();
     await loadImages(version, body);
@@ -1099,6 +796,7 @@
     $('returnButton').hidden = true;
     $('sourceText').textContent = data.text;
     const env = { footnotes: prepared.footnotes, footnoteOrder: new Map() };
+    diagramSources = [];
     const safe = DOMPurify.sanitize(markdown.render(prepared.body, env) + renderFootnotes(env), {
       USE_PROFILES: { html: true },
       FORBID_ATTR: ['style'],
@@ -1106,6 +804,7 @@
     });
     $('preview').replaceChildren(safe);
     renderMath($('preview'));
+    mountDiagrams($('preview'), version);
     if (prepared.title && !$('preview').querySelector('h1')) {
       const heading = document.createElement('h1');
       heading.textContent = prepared.title;
@@ -1396,7 +1095,7 @@
     $('outlineButton').hidden = !available;
     $('outlineButton').textContent = showFiles ? t('contents') : t('outline');
     $('outlineButton').classList.toggle('selected', sidebarOpen && available);
-    $('libraryNote').hidden = !libraryTruncated;
+    refreshLibraryNote();
   }
 
   function fileLabel(file) {
@@ -1504,7 +1203,23 @@
   }
 
   function folderDepth(path) {
-    return Math.min(3, path.split('/').length - 1);
+    return Math.max(0, String(path || '').split('/').length - 1);
+  }
+
+  function placeDepth(element, depth) {
+    if (depth) element.style.setProperty('--item-depth', String(depth));
+  }
+
+  function refreshLibraryNote() {
+    const note = $('libraryNote');
+    let key = '';
+    if (libraryFileLimit && libraryDepthLimit) key = 'libraryTruncatedBoth';
+    else if (libraryDepthLimit) key = 'libraryTruncatedDepth';
+    else if (libraryFileLimit || libraryTruncated) key = 'libraryTruncated';
+    note.hidden = !key;
+    if (!key) return;
+    note.dataset.i18n = key;
+    note.textContent = t(key);
   }
 
   function ancestorFolders(relative) {
@@ -1543,8 +1258,7 @@
         const folder = document.createElement('button');
         folder.type = 'button';
         folder.className = 'folder-link';
-        const depth = folderDepth(folderPath);
-        if (depth) folder.classList.add(`depth-${depth}`);
+        placeDepth(folder, folderDepth(folderPath));
         folder.dataset.folder = folderPath;
         const name = document.createElement('span');
         name.className = 'folder-name';
@@ -1561,8 +1275,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'file-link';
-      const depth = folderDepth(relative);
-      if (depth) button.classList.add(`depth-${depth}`);
+      placeDepth(button, folderDepth(relative));
       fillFileButton(button, file);
       if (file.path) button.dataset.path = file.path;
       if (relative) button.dataset.relative = relative;
@@ -1593,8 +1306,10 @@
   function applyLibrary(listing) {
     activeTag = '';
     collapsedFolders = new Set();
+    libraryFileLimit = Boolean(listing?.file_limit ?? listing?.fileLimit);
+    libraryDepthLimit = Boolean(listing?.depth_limit ?? listing?.depthLimit);
     libraryRoot = listing?.root || null;
-    libraryTruncated = Boolean(listing?.truncated);
+    libraryTruncated = Boolean(listing?.truncated) || libraryFileLimit || libraryDepthLimit;
     libraryFiles = listing?.files || [];
     webRoot = listing?.webRoot || null;
     if (desktop && libraryRoot && !listing?.webRoot) localStorage.setItem('markdown-viewer-folder', libraryRoot);
@@ -1643,10 +1358,23 @@
     return NoteModel.findLibraryFile(libraryFiles, target, origin);
   }
 
+  function reportFrom(result) {
+    if (Array.isArray(result)) return { hits: result, hitLimit: false, partialIndex: false };
+    return {
+      hits: result?.hits || [],
+      hitLimit: Boolean(result?.hit_limit ?? result?.hitLimit),
+      partialIndex: Boolean(result?.partial_index ?? result?.partialIndex)
+    };
+  }
+
   async function backlinksInWebLibrary(currentRelative) {
     const hits = [];
+    let hitLimit = false;
     for (const file of libraryFiles) {
-      if (hits.length >= 40) break;
+      if (hits.length >= NoteModel.limits.backlinks) {
+        hitLimit = true;
+        break;
+      }
       if (file.relative.replace(/\\/g, '/') === currentRelative) continue;
       const text = await libraryFileText(file);
       if (!text) continue;
@@ -1657,12 +1385,14 @@
         break;
       }
     }
-    return hits;
+    return { hits, hitLimit };
   }
 
-  function renderBacklinks(hits) {
+  function renderBacklinks(report) {
+    backlinkReport = reportFrom(report);
     const list = $('backlinkList');
     list.replaceChildren();
+    const hits = backlinkReport.hits;
     if (!hits.length) {
       $('backlinksPanel').hidden = true;
       return;
@@ -1686,6 +1416,12 @@
       });
       list.append(button);
     }
+    if (backlinkReport.hitLimit) {
+      const note = document.createElement('p');
+      note.className = 'library-note';
+      note.textContent = t('backlinkLimit');
+      list.append(note);
+    }
     $('backlinksPanel').hidden = false;
   }
 
@@ -1695,19 +1431,19 @@
     $('backlinkList').replaceChildren();
     $('backlinksPanel').hidden = true;
     if (!current || libraryFiles.length < 2) return;
-    let hits = [];
+    let report = { hits: [], hitLimit: false };
     try {
       if (desktop && libraryRoot && documentData?.path && isInsideRoot(documentData.path, libraryRoot)) {
-        hits = await invoke('backlinks', { directory: libraryRoot, documentPath: documentData.path });
+        report = await invoke('backlinks', { directory: libraryRoot, documentPath: documentData.path });
       } else if (libraryFiles.some((file) => file.handle)) {
-        hits = await backlinksInWebLibrary(current);
+        report = await backlinksInWebLibrary(current);
       }
     } catch (error) {
       console.error('Could not list backlinks:', error);
-      hits = [];
+      report = { hits: [], hitLimit: false };
     }
     if (token !== backlinkToken) return;
-    renderBacklinks(hits || []);
+    renderBacklinks(report || []);
   }
 
   function renderOutgoing() {
@@ -1719,13 +1455,18 @@
     }
     const seen = new Set();
     const items = [];
+    let linkLimit = false;
     for (const match of NoteModel.wikiFileTargets(documentData.text || '')) {
-      const file = findLibraryFile(match.target);
+      if (items.length >= NoteModel.limits.backlinks) {
+        linkLimit = true;
+        break;
+      }
+      const found = NoteModel.matchLibraryFile(libraryFiles, match.target, currentLibraryRelative());
+      const file = found.file;
       const key = file ? (file.relative || file.path || file.name) : `missing:${match.target.toLocaleLowerCase()}`;
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      items.push({ file, target: match.target, snippet: match.snippet });
-      if (items.length >= 40) break;
+      items.push({ file, target: match.target, snippet: match.snippet, ambiguous: found.ambiguous });
     }
     if (!items.length) {
       $('outgoingPanel').hidden = true;
@@ -1740,7 +1481,8 @@
         button.textContent = item.target;
         button.classList.add('missing');
       }
-      button.title = item.snippet || item.file?.relative || item.target;
+      if (item.ambiguous) button.classList.add('ambiguous');
+      button.title = item.ambiguous ? t('ambiguousNote') : (item.snippet || item.file?.relative || item.target);
       button.addEventListener('click', () => {
         if (matchMedia('(max-width: 800px)').matches) {
           sidebarOpen = false;
@@ -1750,6 +1492,12 @@
         else showToast(t('missingNote'));
       });
       list.append(button);
+    }
+    if (linkLimit) {
+      const note = document.createElement('p');
+      note.className = 'library-note';
+      note.textContent = t('backlinkLimit');
+      list.append(note);
     }
     $('outgoingPanel').hidden = false;
   }
@@ -1782,10 +1530,45 @@
 
   function markWikiLinks() {
     if (!libraryFiles.length) return;
-    for (const link of $('preview').querySelectorAll('a.wiki-link')) {
-      const filePart = (link.dataset.wiki || '').split('#')[0].trim();
-      if (filePart && !findLibraryFile(filePart)) link.classList.add('wiki-missing');
-    }
+    const version = renderVersion;
+    const cache = new Map();
+    const links = [...$('preview').querySelectorAll('a.wiki-link')];
+    (async () => {
+      for (const link of links) {
+        if (version !== renderVersion || !link.isConnected) return;
+        const raw = link.dataset.wiki || '';
+        const hashAt = raw.indexOf('#');
+        const filePart = (hashAt === -1 ? raw : raw.slice(0, hashAt)).trim();
+        let heading = hashAt === -1 ? '' : raw.slice(hashAt + 1).trim();
+        try { heading = decodeURIComponent(heading); } catch { /* Keep the raw fragment. */ }
+        link.classList.remove('wiki-missing', 'wiki-ambiguous', 'wiki-missing-heading');
+        if (!filePart) continue;
+        const found = NoteModel.matchLibraryFile(libraryFiles, filePart, currentLibraryRelative());
+        if (!found.file) {
+          link.classList.add('wiki-missing');
+          continue;
+        }
+        const notes = [];
+        if (found.ambiguous) {
+          link.classList.add('wiki-ambiguous');
+          notes.push(t('ambiguousNote'));
+        }
+        if (heading) {
+          const key = found.file.relative || found.file.path || found.file.name;
+          let text = cache.get(key);
+          if (text === undefined) {
+            try { text = await textForEmbed(found.file); } catch { text = null; }
+            cache.set(key, text);
+          }
+          if (version !== renderVersion) return;
+          if (text && NoteModel.embedSection(text, heading).missing) {
+            link.classList.add('wiki-missing-heading');
+            notes.push(t('missingHeading'));
+          }
+        }
+        if (notes.length) link.title = notes.join(' ');
+      }
+    })();
   }
 
   function scrollToHash(slug) {
@@ -2101,18 +1884,19 @@
   }
 
   function renderFileHits(results) {
-    folderHits = results;
+    const report = reportFrom(results);
+    folderHits = report;
     const hits = $('fileHits');
     hits.replaceChildren();
     hits.hidden = false;
-    if (!results.length) {
+    if (!report.hits.length) {
       const empty = document.createElement('p');
       empty.className = 'file-hit-empty';
       empty.textContent = t('noFileHits');
       hits.append(empty);
       return;
     }
-    for (const hit of results) {
+    for (const hit of report.hits) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'file-hit';
@@ -2126,6 +1910,15 @@
       button.addEventListener('click', () => openFileHit(hit));
       hits.append(button);
     }
+    if (report.hitLimit || report.partialIndex) {
+      const note = document.createElement('p');
+      note.className = 'file-hit-note';
+      const parts = [];
+      if (report.hitLimit) parts.push(t('searchHitLimit'));
+      if (report.partialIndex) parts.push(t('searchPartialIndex'));
+      note.textContent = parts.join(' ');
+      hits.append(note);
+    }
   }
 
   function decodeSearchBytes(bytes) {
@@ -2136,104 +1929,57 @@
     return null;
   }
 
-  const SEARCH_CHARS = 200000;
-  const INDEX_CHARS = 40000000;
-  const INDEX_FLOOR = 80000;
-
-  function indexedLimit(budget, filesLeft) {
-    if (!budget || !filesLeft) return 0;
-    const share = Math.floor(budget / filesLeft);
-    const floor = Math.min(share, INDEX_FLOOR);
-    const reserved = floor * (filesLeft - 1);
-    return Math.min(Math.max(budget - reserved, Math.min(floor, budget)), SEARCH_CHARS);
-  }
-
   async function libraryFileText(file) {
     if (!file?.handle) return null;
     const blob = await file.handle.getFile();
     const stamp = `${blob.size}:${blob.lastModified}`;
     if (file.searchStamp === stamp && Object.hasOwn(file, 'searchText')) return file.searchText;
     let text = null;
+    let cut = false;
     if (blob.size <= 10 * 1024 * 1024) {
       const bytes = new Uint8Array(await blob.slice(0, Math.min(blob.size, 1024 * 1024)).arrayBuffer());
       text = decodeSearchBytes(bytes);
-      if (text && text.length > SEARCH_CHARS) text = text.slice(0, SEARCH_CHARS);
+      if (blob.size > 1024 * 1024) cut = true;
+      if (text && [...text].length > NoteModel.limits.searchChars) {
+        cut = true;
+        text = NoteModel.takeChars(text, NoteModel.limits.searchChars);
+      }
     }
     file.searchStamp = stamp;
     file.searchText = text;
+    file.searchCut = cut;
     return text;
-  }
-
-  function hitsInText(text, query) {
-    const chars = Array.from(text);
-    const folded = [];
-    for (let index = 0; index < chars.length; index += 1) {
-      for (const lower of chars[index].toLocaleLowerCase()) folded.push({ index, char: lower });
-    }
-    const needle = [...query.toLocaleLowerCase()];
-    const matches = [];
-    let cursor = 0;
-    while (matches.length < 5 && cursor + needle.length <= folded.length) {
-      let matched = true;
-      for (let offset = 0; offset < needle.length; offset += 1) {
-        if (folded[cursor + offset].char !== needle[offset]) {
-          matched = false;
-          break;
-        }
-      }
-      if (!matched) {
-        cursor += 1;
-        continue;
-      }
-      const start = folded[cursor].index;
-      let line = 1;
-      let lineStart = 0;
-      for (let index = 0; index < start; index += 1) {
-        if (chars[index] === '\n') {
-          line += 1;
-          lineStart = index + 1;
-        }
-      }
-      let lineEnd = chars.length;
-      for (let index = start; index < chars.length; index += 1) {
-        if (chars[index] === '\n') {
-          lineEnd = index;
-          break;
-        }
-      }
-      const raw = chars.slice(lineStart, lineEnd);
-      const at = start - lineStart;
-      let snippet;
-      if (raw.length <= 160) snippet = raw.join('').trim();
-      else {
-        const from = Math.max(0, at - 50);
-        const to = Math.min(raw.length, at + 80);
-        snippet = `${from > 0 ? '…' : ''}${raw.slice(from, to).join('')}${to < raw.length ? '…' : ''}`;
-      }
-      matches.push({ line, snippet });
-      cursor += Math.max(needle.length, 1);
-    }
-    return matches;
   }
 
   async function searchWebLibrary(query) {
     const hits = [];
-    let budget = INDEX_CHARS;
+    let budget = NoteModel.limits.indexChars;
+    let hitLimit = false;
+    let partialIndex = false;
     const count = libraryFiles.length;
     for (let index = 0; index < libraryFiles.length; index += 1) {
-      if (hits.length >= 80) break;
+      if (hits.length >= NoteModel.limits.searchHits) {
+        hitLimit = true;
+        break;
+      }
       const file = libraryFiles[index];
       const full = await libraryFileText(file);
       if (!full) continue;
-      const limit = indexedLimit(budget, count - index);
-      const text = full.length > limit ? full.slice(0, limit) : full;
-      budget = Math.max(0, budget - text.length);
-      for (const match of hitsInText(text, query)) {
+      const limit = NoteModel.indexedLimit(budget, count - index);
+      const fullCount = [...full].length;
+      const text = fullCount > limit ? NoteModel.takeChars(full, limit) : full;
+      if (file.searchCut || fullCount > limit) partialIndex = true;
+      budget = Math.max(0, budget - [...text].length);
+      for (const match of NoteModel.searchHits(text, query)) {
+        if (hits.length >= NoteModel.limits.searchHits) {
+          hitLimit = true;
+          break;
+        }
         hits.push({ path: file.path || '', relative: file.relative, line: match.line, snippet: match.snippet, file });
-        if (hits.length >= 80) break;
       }
+      if (hitLimit) break;
     }
-    return hits;
+    return { hits, hitLimit, partialIndex };
   }
 
   async function searchFolder() {
@@ -2309,16 +2055,24 @@
   }
 
   async function collectMarkdown(dir, prefix, depth, files) {
-    if (files.length >= 500 || depth > 8) {
+    const limits = NoteModel.limits;
+    if (depth > limits.libraryDepth) {
       files.truncated = true;
+      files.depthLimit = true;
+      return;
+    }
+    if (files.length >= limits.libraryFiles) {
+      files.truncated = true;
+      files.fileLimit = true;
       return;
     }
     const entries = [];
     for await (const entry of dir.entries()) entries.push(entry);
     entries.sort((left, right) => left[0].localeCompare(right[0], undefined, { sensitivity: 'base' }));
     for (const [name, handle] of entries) {
-      if (files.length >= 500) {
+      if (files.length >= limits.libraryFiles) {
         files.truncated = true;
+        files.fileLimit = true;
         return;
       }
       const lower = name.toLowerCase();
@@ -2336,7 +2090,14 @@
     const files = [];
     await collectMarkdown(rootHandle, '', 0, files);
     files.sort((left, right) => left.relative.localeCompare(right.relative, undefined, { sensitivity: 'base' }));
-    applyLibrary({ root: rootHandle.name, files, truncated: Boolean(files.truncated), webRoot: rootHandle });
+    applyLibrary({
+      root: rootHandle.name,
+      files,
+      truncated: Boolean(files.truncated),
+      fileLimit: Boolean(files.fileLimit),
+      depthLimit: Boolean(files.depthLimit),
+      webRoot: rootHandle
+    });
     const preferred = files.find((file) => file.relative.toLowerCase() === 'readme.md')
       || files.find((file) => file.name.toLowerCase() === 'readme.md')
       || files[0];
@@ -2662,7 +2423,80 @@
   });
   $('focusButton').addEventListener('click', () => setFocus(!focusMode));
   $('focusExit').addEventListener('click', () => setFocus(false));
+  function diagramTheme() {
+    if (document.documentElement.dataset.theme === 'dark') return 'dark';
+    if (document.documentElement.dataset.theme === 'light') return 'light';
+    return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  const pendingDiagrams = new Map();
+
+  function mountDiagrams(root, version) {
+    if (!diagramsOn || !root) return;
+    for (const [id, pending] of pendingDiagrams) {
+      if (pending.version !== version) pendingDiagrams.delete(id);
+    }
+    for (const host of [...root.querySelectorAll('.mermaid-host')]) {
+      const source = diagramSources[Number(host.dataset.mermaidId)] || '';
+      const frameId = `${version}-${host.dataset.mermaidId}`;
+      const frame = document.createElement('iframe');
+      frame.className = 'mermaid-frame';
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.title = t('diagrams');
+      frame.dataset.frameId = frameId;
+      pendingDiagrams.set(frameId, { version, source });
+      frame.src = `./mermaid-frame.html?id=${encodeURIComponent(frameId)}`;
+      host.replaceWith(frame);
+    }
+  }
+
+  function postDiagram(frame) {
+    const pending = frame && pendingDiagrams.get(frame.dataset.frameId);
+    if (!pending || pending.version !== renderVersion) return;
+    frame.contentWindow?.postMessage({
+      type: 'mermaid-render',
+      id: frame.dataset.frameId,
+      source: pending.source,
+      theme: diagramTheme()
+    }, '*');
+  }
+
+  function refreshDiagramButton() {
+    const button = $('mermaidButton');
+    if (!button) return;
+    button.setAttribute('aria-pressed', diagramsOn ? 'true' : 'false');
+    button.title = t('diagramsTitle');
+    button.setAttribute('aria-label', t('diagramsTitle'));
+  }
+
+  window.addEventListener('message', (event) => {
+    const data = event.data;
+    if (!data || typeof data.id !== 'string') return;
+    const frame = [...document.querySelectorAll('iframe.mermaid-frame')].find((item) => item.dataset.frameId === data.id);
+    if (!frame || event.source !== frame.contentWindow) return;
+    if (data.type === 'mermaid-ready') {
+      postDiagram(frame);
+      return;
+    }
+    if (data.type !== 'mermaid-size') return;
+    const height = Number(data.height);
+    if (Number.isFinite(height) && height > 0) frame.style.height = `${Math.min(Math.ceil(height) + 8, 2400)}px`;
+  });
+
   $('printButton').addEventListener('click', () => window.print());
+  refreshDiagramButton();
+  $('mermaidButton').addEventListener('click', () => {
+    diagramsOn = !diagramsOn;
+    localStorage.setItem('markdown-viewer-mermaid', diagramsOn ? 'on' : 'off');
+    refreshDiagramButton();
+    if (!documentData) return;
+    const top = currentScroll();
+    renderDocument(documentData, { preserveSearch: true });
+    requestAnimationFrame(() => {
+      $('documentScroller').scrollTop = top;
+      suspendScrollSave = false;
+    });
+  });
   $('lightbox').addEventListener('click', (event) => {
     if (event.target === $('lightboxImage') || event.target.closest('.lightbox-nav')) return;
     closeLightbox();

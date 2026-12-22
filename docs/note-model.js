@@ -6,6 +6,19 @@
 
   const MAX_NOTE_TAGS = 24;
   const MAX_TAG_CHARS = 48;
+  // These caps are the contract in tests/fixtures/note-model.json under "limits".
+  const LIMITS = {
+    libraryFiles: 500,
+    libraryDepth: 8,
+    searchHits: 80,
+    hitsPerFile: 5,
+    backlinks: 40,
+    searchChars: 200000,
+    indexChars: 40000000,
+    indexFloor: 80000,
+    embedLines: 80,
+    embedChars: 4000
+  };
 
   function cleanTitle(value) {
     const collapsed = value.trim().replace(/\s+/g, ' ');
@@ -183,27 +196,35 @@
     return value.replace(/\.(md|markdown)$/i, '');
   }
 
-  function findLibraryFile(files, target, fromRelative) {
+  function matchLibraryFile(files, target, fromRelative) {
     let wanted = String(target || '').trim().replace(/\\/g, '/');
     while (wanted.startsWith('./')) wanted = wanted.slice(2);
-    if (!wanted) return null;
+    if (!wanted) return { file: null, ambiguous: false };
     const wantedKey = withoutMarkdownExtension(wanted).toLocaleLowerCase();
+    let matches;
     if (wanted.includes('/')) {
-      return files.find((file) => file.relative.replace(/\\/g, '/') === wanted)
-        || files.find((file) => withoutMarkdownExtension(file.relative.replace(/\\/g, '/')).toLocaleLowerCase() === wantedKey)
-        || null;
+      const exact = files.filter((file) => file.relative.replace(/\\/g, '/') === wanted);
+      matches = exact.length
+        ? exact
+        : files.filter((file) => withoutMarkdownExtension(file.relative.replace(/\\/g, '/')).toLocaleLowerCase() === wantedKey);
+    } else {
+      matches = files.filter((file) => withoutMarkdownExtension(file.name || file.relative.split('/').pop()).toLocaleLowerCase() === wantedKey);
+      if (!matches.length) {
+        matches = files.filter((file) => (file.aliases || []).some((alias) => alias.toLocaleLowerCase() === wantedKey));
+      }
     }
-    let matches = files.filter((file) => withoutMarkdownExtension(file.name || file.relative.split('/').pop()).toLocaleLowerCase() === wantedKey);
-    if (!matches.length) {
-      matches = files.filter((file) => (file.aliases || []).some((alias) => alias.toLocaleLowerCase() === wantedKey));
-    }
-    if (!matches.length) return null;
-    if (matches.length === 1) return matches[0];
+    if (!matches.length) return { file: null, ambiguous: false };
+    if (matches.length === 1) return { file: matches[0], ambiguous: false };
     const origin = String(fromRelative || '').replace(/\\/g, '/');
     const directory = origin.split('/').slice(0, -1).join('/');
     const sameDirectory = matches.filter((file) => file.relative.replace(/\\/g, '/').split('/').slice(0, -1).join('/') === directory);
     const pool = sameDirectory.length ? sameDirectory : matches;
-    return pool.slice().sort((left, right) => left.relative.length - right.relative.length || left.relative.localeCompare(right.relative))[0];
+    const file = pool.slice().sort((left, right) => left.relative.length - right.relative.length || left.relative.localeCompare(right.relative))[0];
+    return { file, ambiguous: pool.length > 1 };
+  }
+
+  function findLibraryFile(files, target, fromRelative) {
+    return matchLibraryFile(files, target, fromRelative).file;
   }
 
   function maskInlineCode(line) {
@@ -315,21 +336,31 @@
     return slug === slugify(wanted) || slug === wanted.trim().toLocaleLowerCase();
   }
 
-  function capEmbed(slice) {
-    const lines = String(slice || '').split(/\r?\n/);
-    const cutLines = lines.length > 80;
-    let capped = lines.slice(0, 80).join('\n');
-    const chars = [...capped];
-    if (chars.length > 4000) return `${chars.slice(0, 3999).join('')}…`;
-    if (cutLines) return `${capped}\n…`;
-    return capped;
+  function takeChars(text, limit) {
+    const chars = [...String(text || '')];
+    if (chars.length <= limit) return chars.join('');
+    return chars.slice(0, limit).join('');
   }
 
-  // The heading line is included. A missing heading returns an empty string.
+  function capEmbed(slice) {
+    const lines = String(slice || '').split(/\r?\n/);
+    const cutLines = lines.length > LIMITS.embedLines;
+    let capped = lines.slice(0, LIMITS.embedLines).join('\n');
+    const chars = [...capped];
+    const cutChars = chars.length > LIMITS.embedChars;
+    if (cutChars) capped = `${chars.slice(0, LIMITS.embedChars - 1).join('')}…`;
+    else if (cutLines) capped = `${capped}\n…`;
+    return { text: capped, truncated: cutLines || cutChars };
+  }
+
+  // The heading line is included. A missing heading is reported instead of a blank embed.
   function embedSection(text, heading) {
     const body = previewDocument(text).body;
     const wanted = String(heading || '').trim();
-    if (!wanted) return capEmbed(body);
+    if (!wanted) {
+      const capped = capEmbed(body);
+      return { text: capped.text, missing: false, truncated: capped.truncated };
+    }
     const lines = String(body || '').split(/\r?\n/);
     let start = -1;
     let level = 0;
@@ -350,8 +381,70 @@
         break;
       }
     }
-    if (start === -1) return '';
-    return capEmbed(lines.slice(start, end).join('\n'));
+    if (start === -1) return { text: '', missing: true, truncated: false };
+    const capped = capEmbed(lines.slice(start, end).join('\n'));
+    return { text: capped.text, missing: false, truncated: capped.truncated };
+  }
+
+  function indexedLimit(budget, filesLeft) {
+    if (!budget || !filesLeft) return 0;
+    const share = Math.floor(budget / filesLeft);
+    const floor = Math.min(share, LIMITS.indexFloor);
+    const reserved = floor * (filesLeft - 1);
+    return Math.min(Math.max(budget - reserved, Math.min(floor, budget)), LIMITS.searchChars);
+  }
+
+  function searchHits(text, query) {
+    const chars = [...String(text || '')];
+    const folded = [];
+    for (let index = 0; index < chars.length; index += 1) {
+      for (const lower of chars[index].toLocaleLowerCase()) folded.push({ index, char: lower });
+    }
+    const needle = [...String(query || '').toLocaleLowerCase()];
+    const matches = [];
+    if (!needle.length) return matches;
+    let cursor = 0;
+    while (matches.length < LIMITS.hitsPerFile && cursor + needle.length <= folded.length) {
+      let matched = true;
+      for (let offset = 0; offset < needle.length; offset += 1) {
+        if (folded[cursor + offset].char !== needle[offset]) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) {
+        cursor += 1;
+        continue;
+      }
+      const start = folded[cursor].index;
+      let line = 1;
+      let lineStart = 0;
+      for (let index = 0; index < start; index += 1) {
+        if (chars[index] === '\n') {
+          line += 1;
+          lineStart = index + 1;
+        }
+      }
+      let lineEnd = chars.length;
+      for (let index = start; index < chars.length; index += 1) {
+        if (chars[index] === '\n') {
+          lineEnd = index;
+          break;
+        }
+      }
+      const raw = chars.slice(lineStart, lineEnd);
+      const at = start - lineStart;
+      let snippet;
+      if (raw.length <= 160) snippet = raw.join('').trim();
+      else {
+        const from = Math.max(0, at - 50);
+        const to = Math.min(raw.length, at + 80);
+        snippet = `${from > 0 ? '…' : ''}${raw.slice(from, to).join('')}${to < raw.length ? '…' : ''}`;
+      }
+      matches.push({ line, snippet });
+      cursor += Math.max(needle.length, 1);
+    }
+    return matches;
   }
 
   function noteExcerpt(text, heading) {
@@ -373,12 +466,17 @@
   }
 
   root.NoteModel = {
+    limits: LIMITS,
     noteMeta,
     previewDocument,
     findLibraryFile,
+    matchLibraryFile,
     isImageFile,
     wikiFileTargets,
     noteExcerpt,
-    embedSection
+    embedSection,
+    indexedLimit,
+    takeChars,
+    searchHits
   };
 })(globalThis);

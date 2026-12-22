@@ -1,7 +1,7 @@
 {
   "name": "markdown-viewer",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Offline, read-only Markdown viewer for Windows and the web",
   "scripts": {
     "vendor": "node scripts/copy-vendor.mjs",
@@ -19,6 +19,7 @@
     "dompurify": "3.5.1",
     "katex": "0.19.1",
     "markdown-it": "15.1.0",
+    "mermaid": "11.12.2",
     "playwright-core": "1.66.0"
   }
 }

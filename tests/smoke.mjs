@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { createServer } from 'node:http';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
@@ -54,6 +55,8 @@ try {
   });
   await page.locator('#preview h1').waitFor();
   assert.equal(await page.locator('#preview h1').textContent(), 'Hello world');
+  assert.match(await page.locator('#documentFooter').innerText(), /characters/);
+  assert.equal(await page.locator('#mermaidButton').getAttribute('aria-pressed'), 'false');
   assert.equal(await page.locator('#preview h1').getAttribute('id'), 'hello-world');
   assert.equal(await page.locator('#outlineList a').count(), 3);
   assert.equal(await page.locator('#preview h2').nth(1).getAttribute('id'), 'details-1');
@@ -620,6 +623,49 @@ Body text.
   ]);
   assert.deepEqual(linkErrors, []);
   await linkPage.close();
+
+  const server = createServer((request, response) => {
+    const url = new URL(request.url || '/', 'http://127.0.0.1');
+    const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
+    const filePath = resolve('docs', relative);
+    if (!filePath.startsWith(resolve('docs'))) {
+      response.writeHead(403);
+      response.end();
+      return;
+    }
+    try {
+      const body = readFileSync(filePath);
+      const type = filePath.endsWith('.js') ? 'text/javascript'
+        : filePath.endsWith('.css') ? 'text/css'
+        : filePath.endsWith('.html') ? 'text/html'
+        : 'application/octet-stream';
+      response.writeHead(200, { 'content-type': `${type}; charset=utf-8` });
+      response.end(body);
+    } catch {
+      response.writeHead(404);
+      response.end();
+    }
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address();
+  const diagramPage = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  await diagramPage.addInitScript(() => {
+    try { localStorage.setItem('markdown-viewer-mermaid', 'on'); } catch { /* Sandboxed diagram frames cannot use storage. */ }
+  });
+  const diagramErrors = [];
+  diagramPage.on('pageerror', (error) => diagramErrors.push(error.message));
+  await diagramPage.goto(`http://127.0.0.1:${port}/index.html`);
+  await diagramPage.locator('#fileInput').setInputFiles({
+    name: 'diagram.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Diagram\n\n```mermaid\nflowchart LR\n  Start --> Done\n```\n')
+  });
+  const frame = diagramPage.locator('iframe.mermaid-frame');
+  await frame.waitFor();
+  await frame.contentFrame().locator('svg').waitFor({ timeout: 20000 });
+  assert.deepEqual(diagramErrors, []);
+  await diagramPage.close();
+  await new Promise((done) => server.close(done));
   console.log('Browser smoke test passed.');
 } finally {
   await browser.close();

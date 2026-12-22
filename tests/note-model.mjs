@@ -23,8 +23,20 @@ for (const note of fixtures.notes) {
 }
 
 for (const wiki of fixtures.wiki) {
-  const resolved = NoteModel.findLibraryFile(wiki.files, wiki.target, wiki.from);
-  assert.equal(resolved ? resolved.relative : null, wiki.resolved, wiki.name);
+  const match = NoteModel.matchLibraryFile(wiki.files, wiki.target, wiki.from);
+  assert.equal(match.file ? match.file.relative : null, wiki.resolved, wiki.name);
+  if (Object.hasOwn(wiki, 'ambiguous')) assert.equal(match.ambiguous, wiki.ambiguous, wiki.name);
+}
+
+for (const key of Object.keys(fixtures.limits)) {
+  assert.equal(NoteModel.limits[key], fixtures.limits[key], key);
+}
+for (const item of fixtures.index) {
+  assert.equal(NoteModel.indexedLimit(item.budget, item.filesLeft), item.limit, item.name);
+}
+for (const item of fixtures.search) {
+  const hits = Array.from(NoteModel.searchHits(item.text, item.query), (hit) => ({ line: Number(hit.line), snippet: String(hit.snippet) }));
+  assert.deepEqual(hits, item.hits, item.name);
 }
 
 for (const links of fixtures.links) {
@@ -34,16 +46,23 @@ for (const links of fixtures.links) {
 
 assert.equal(NoteModel.noteExcerpt('# Title\n\nHello preview.\n\n## Later\n\nAfter the heading.\n', 'Later'), 'After the heading.');
 assert.equal(NoteModel.noteExcerpt('# Title\n\nHello preview.\n', ''), 'Title Hello preview.');
-assert.equal(
-  NoteModel.embedSection('# Title\n\nIntro\n\n## Later\n\nAfterwards.\n\n## Next\n\nMore.\n', 'Later'),
-  '## Later\n\nAfterwards.\n'
-);
-assert.equal(NoteModel.embedSection('# Hello World\n\nBody\n', 'hello-world'), '# Hello World\n\nBody\n');
-assert.equal(NoteModel.embedSection('# Title\n\nIntro\n', ''), '# Title\n\nIntro\n');
-assert.equal(NoteModel.embedSection('# Title\n\n## Later\n\nHi\n', 'missing'), '');
+const later = NoteModel.embedSection('# Title\n\nIntro\n\n## Later\n\nAfterwards.\n\n## Next\n\nMore.\n', 'Later');
+assert.equal(later.text, '## Later\n\nAfterwards.\n');
+assert.equal(later.missing, false);
+assert.equal(later.truncated, false);
+const slug = NoteModel.embedSection('# Hello World\n\nBody\n', 'hello-world');
+assert.equal(slug.text, '# Hello World\n\nBody\n');
+assert.equal(slug.missing, false);
+const whole = NoteModel.embedSection('# Title\n\nIntro\n', '');
+assert.equal(whole.text, '# Title\n\nIntro\n');
+assert.equal(whole.truncated, false);
+const missing = NoteModel.embedSection('# Title\n\n## Later\n\nHi\n', 'missing');
+assert.equal(missing.text, '');
+assert.equal(missing.missing, true);
 const longEmbed = Array.from({ length: 90 }, (_, index) => `line ${index}`).join('\n');
 const cappedEmbed = NoteModel.embedSection(longEmbed, '');
-assert.equal(cappedEmbed.endsWith('\n…'), true);
-assert.equal(cappedEmbed.split('\n').length, 81);
+assert.equal(cappedEmbed.truncated, true);
+assert.equal(cappedEmbed.text.endsWith('\n…'), true);
+assert.equal(cappedEmbed.text.split('\n').length, 81);
 
 console.log(`Note model fixtures passed (${fixtures.notes.length} notes, ${fixtures.wiki.length} wiki targets, ${fixtures.links.length} link scans).`);
