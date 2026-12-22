@@ -192,6 +192,17 @@
       "from": "pointer.md",
       "target": "notes/검색",
       "resolved": null
+    },
+    {
+      "name": "the same alias in two notes stays ambiguous",
+      "files": [
+        { "name": "a.md", "relative": "a.md", "aliases": ["shared"] },
+        { "name": "b.md", "relative": "b.md", "aliases": ["shared"] }
+      ],
+      "from": "c.md",
+      "target": "shared",
+      "resolved": "a.md",
+      "ambiguous": true
     }
   ],
   "links": [
@@ -204,6 +215,32 @@
       "name": "an image embed is not a note link",
       "text": "![[photo.png|Diagram]]\nSee ![[Alpha]] and [[Beta]]\n![[shots/photo.JPEG#crop]]\n[[photo.png]]\n",
       "targets": ["Alpha", "Beta", "photo.png"]
+    }
+  ],
+  "limits": {
+    "libraryFiles": 500,
+    "libraryDepth": 8,
+    "searchHits": 80,
+    "hitsPerFile": 5,
+    "backlinks": 40,
+    "searchChars": 200000,
+    "indexChars": 40000000,
+    "indexFloor": 80000,
+    "embedLines": 80,
+    "embedChars": 4000
+  },
+  "index": [
+    { "name": "one note may use the per-note cap", "budget": 40000000, "filesLeft": 1, "limit": 200000 },
+    { "name": "two notes keep a floor for the rest", "budget": 40000000, "filesLeft": 2, "limit": 200000 },
+    { "name": "a small budget is split", "budget": 100, "filesLeft": 2, "limit": 50 },
+    { "name": "an empty budget indexes nothing", "budget": 0, "filesLeft": 3, "limit": 0 }
+  ],
+  "search": [
+    {
+      "name": "a match on the second line",
+      "text": "alpha\nbeta token\n",
+      "query": "token",
+      "hits": [{ "line": 2, "snippet": "beta token" }]
     }
   ]
 }

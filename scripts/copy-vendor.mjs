@@ -27,3 +27,7 @@ copyFileSync('node_modules/katex/LICENSE', 'docs/vendor/katex/LICENSE');
 for (const name of readdirSync(`${katex}/fonts`)) {
   if (name.endsWith('.woff2')) copyFileSync(`${katex}/fonts/${name}`, `docs/vendor/katex/fonts/${name}`);
 }
+
+mkdirSync('docs/vendor/mermaid', { recursive: true });
+copyFileSync('node_modules/mermaid/dist/mermaid.min.js', 'docs/vendor/mermaid/mermaid.min.js');
+copyFileSync('node_modules/mermaid/LICENSE', 'docs/vendor/mermaid/LICENSE');
