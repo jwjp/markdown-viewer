@@ -241,13 +241,16 @@ See the note[^1] and [[Other note]].
     mimeType: 'text/markdown',
     buffer: Buffer.from(outlineParts.join('\n'))
   });
-  await page.locator('#preview h2', { hasText: 'End' }).evaluate((heading) => {
+  await page.locator('#preview h2', { hasText: 'End' }).waitFor();
+  // Opening a note restores its scroll on the next frame. Keep End at the top
+  // until that restore has finished and the outline has brought the link into view.
+  await page.waitForFunction(() => {
     const scroller = document.querySelector('#documentScroller');
+    const heading = [...document.querySelectorAll('#preview h2')].find((item) => item.textContent === 'End');
+    if (!scroller || !heading) return false;
     scroller.style.scrollBehavior = 'auto';
     const top = heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTop = top;
-  });
-  await page.waitForFunction(() => {
+    if (Math.abs(scroller.scrollTop - top) > 2) scroller.scrollTop = top;
     const link = [...document.querySelectorAll('#outlineList a')].find((item) => item.textContent === 'End');
     if (!link?.classList.contains('active')) return false;
     const panel = document.querySelector('#outlinePanel').getBoundingClientRect();
@@ -341,6 +344,7 @@ Body text.
     buffer: Buffer.from(jump)
   });
   await page.locator('#preview h1', { hasText: 'Top' }).waitFor();
+  await page.waitForFunction(() => document.querySelector('#documentScroller').scrollTop < 2);
   const headingGap = () => page.evaluate(() => {
     const heading = document.querySelector('#preview h2');
     const scroller = document.querySelector('#documentScroller');
