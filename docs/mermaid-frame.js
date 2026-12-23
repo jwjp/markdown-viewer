@@ -20,6 +20,8 @@
   async function draw(source, theme) {
     const box = output();
     if (!box) return;
+    // A frame whose color scheme differs from the page gets an opaque background.
+    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
     if (!window.mermaid) {
       box.textContent = 'Diagrams are unavailable.';
       report(true);
