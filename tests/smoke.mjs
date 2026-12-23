@@ -671,6 +671,16 @@ Body text.
   // Short labels keep compact nodes.
   const nodeWidth = await frame.contentFrame().locator('svg .node').last().evaluate((node) => node.getBBox().width);
   assert.ok(nodeWidth < 120, `Diagram node is ${nodeWidth}px wide`);
+  // In the dark theme the frame must match the page, or its background turns white.
+  await diagramPage.evaluate(() => localStorage.setItem('markdown-viewer-theme', 'dark'));
+  await diagramPage.reload();
+  await diagramPage.locator('#fileInput').setInputFiles({
+    name: 'diagram.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Diagram\n\n```mermaid\nflowchart LR\n  Start --> Done\n```\n')
+  });
+  await frame.contentFrame().locator('svg').waitFor({ timeout: 20000 });
+  assert.equal(await frame.contentFrame().locator('html').evaluate((html) => getComputedStyle(html).colorScheme), 'dark');
   assert.deepEqual(diagramErrors, []);
   await diagramPage.close();
   await new Promise((done) => server.close(done));
