@@ -662,11 +662,15 @@ Body text.
   await diagramPage.locator('#fileInput').setInputFiles({
     name: 'diagram.md',
     mimeType: 'text/markdown',
-    buffer: Buffer.from('# Diagram\n\n```mermaid\nflowchart LR\n  Start --> Done\n```\n')
+    buffer: Buffer.from('# Diagram\n\n```mermaid\nflowchart LR\n  Start["$$x^2$$"] --> Done\n```\n')
   });
   const frame = diagramPage.locator('iframe.mermaid-frame');
   await frame.waitFor();
   await frame.contentFrame().locator('svg').waitFor({ timeout: 20000 });
+  assert.equal(await frame.contentFrame().locator('svg math').count(), 1);
+  // Short labels keep compact nodes.
+  const nodeWidth = await frame.contentFrame().locator('svg .node').last().evaluate((node) => node.getBBox().width);
+  assert.ok(nodeWidth < 120, `Diagram node is ${nodeWidth}px wide`);
   assert.deepEqual(diagramErrors, []);
   await diagramPage.close();
   await new Promise((done) => server.close(done));
