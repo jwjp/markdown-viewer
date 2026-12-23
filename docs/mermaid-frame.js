@@ -29,7 +29,12 @@
       startOnLoad: false,
       securityLevel: 'strict',
       theme: theme === 'dark' ? 'dark' : 'neutral',
-      fontFamily: 'Segoe UI, sans-serif'
+      fontFamily: 'Segoe UI, sans-serif',
+      // Mermaid 12 changed these defaults. Keep the compact layout notes had before.
+      layout: 'dagre',
+      look: 'classic',
+      flowchart: { minNodeWidth: 0 },
+      state: { minNodeWidth: 0 }
     });
     const renderId = `diagram-${id.replace(/[^a-zA-Z0-9_-]/g, '') || 'note'}`;
     try {
