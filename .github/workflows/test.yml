@@ -28,6 +28,13 @@ jobs:
           git add --all docs/vendor docs/fonts
           git diff --cached --stat --exit-code
           if ($LASTEXITCODE -ne 0) { throw 'Run "npm run vendor" and commit docs/vendor and docs/fonts.' }
+      - name: Check that the committed Korean page is current
+        shell: pwsh
+        run: |
+          npm run pages
+          git add --all docs/ko docs/sitemap.xml
+          git diff --cached --stat --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Run "npm run pages" and commit docs/ko and docs/sitemap.xml.' }
       - name: Note model fixtures
         run: npm run test:model
       - name: Browser smoke test

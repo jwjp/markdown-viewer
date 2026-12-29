@@ -23,7 +23,12 @@
   ]);
   const words = UI_TEXT;
 
-  let language = localStorage.getItem('markdown-viewer-language') === 'ko' ? 'ko' : 'en';
+  // The Korean page sits one folder down. Files are found from here, whatever the address says later.
+  const site = new URL(document.documentElement.dataset.site || './', location.href);
+  // The Korean address decides the language. Elsewhere the saved choice does, then the system.
+  let language = document.documentElement.lang === 'ko'
+    ? 'ko'
+    : localStorage.getItem('markdown-viewer-language') || (/^ko\b/i.test(navigator.language) ? 'ko' : 'en');
   let themePreference = localStorage.getItem('markdown-viewer-theme');
   if (themePreference !== 'light' && themePreference !== 'dark') themePreference = 'system';
   let fontSize = Number(localStorage.getItem('markdown-viewer-font-size'));
@@ -149,7 +154,6 @@
 
   function setLanguage(value) {
     language = value === 'ko' ? 'ko' : 'en';
-    localStorage.setItem('markdown-viewer-language', language);
     document.documentElement.lang = language;
     $('languageSelect').value = language;
     document.querySelectorAll('[data-i18n]').forEach((element) => { element.textContent = t(element.dataset.i18n); });
@@ -2505,7 +2509,20 @@
   $('updateDismissButton').addEventListener('click', () => { $('updateBanner').hidden = true; });
   $('welcomeOpenButton').addEventListener('click', chooseFile);
   $('fileInput').addEventListener('change', (event) => { openBrowserFile(event.target.files?.[0]); event.target.value = ''; });
-  $('languageSelect').addEventListener('change', (event) => setLanguage(event.target.value));
+  $('languageSelect').addEventListener('change', (event) => {
+    setLanguage(event.target.value);
+    localStorage.setItem('markdown-viewer-language', language);
+    if (!desktop && /^http/.test(location.protocol)) window.history.replaceState(null, '', new URL(language === 'ko' ? 'ko/' : './', site));
+  });
+  // Going to the other page by its link is a choice of language too.
+  $('guide').addEventListener('click', (event) => {
+    const link = event.target.closest('a[hreflang]');
+    if (link) localStorage.setItem('markdown-viewer-language', link.hreflang);
+  });
+  $('exampleButton').addEventListener('click', () => {
+    const example = EXAMPLE_NOTES[language];
+    void openBrowserFile(new File([example.text], example.name));
+  });
   $('themeButton').addEventListener('click', () => {
     themePreference = nextTheme();
     if (themePreference === 'system') localStorage.removeItem('markdown-viewer-theme');
@@ -2559,7 +2576,7 @@
       frame.title = t('diagrams');
       frame.dataset.frameId = frameId;
       pendingDiagrams.set(frameId, { version, source });
-      frame.src = `./mermaid-frame.html?id=${encodeURIComponent(frameId)}`;
+      frame.src = new URL(`mermaid-frame.html?id=${encodeURIComponent(frameId)}`, site).href;
       host.replaceWith(frame);
     }
   }
@@ -2883,7 +2900,7 @@
       if (files?.[0]) await openBrowserFile(await files[0].getFile());
     });
     if (window.isSecureContext && /^http/.test(location.protocol)) {
-      navigator.serviceWorker?.register('./sw.js').catch((error) => console.error('Offline use is unavailable:', error));
+      navigator.serviceWorker?.register(new URL('sw.js', site)).catch((error) => console.error('Offline use is unavailable:', error));
     }
   }
 })();

@@ -3,17 +3,17 @@ import { chromium } from 'playwright-core';
 import { serveDocs } from './server.mjs';
 
 const server = await serveDocs();
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--lang=en-US'] });
 
-async function newPage(setup) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 850 } });
+async function newPage(setup, { path = '', locale = 'en-US' } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, locale });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.problems = [];
   page.on('pageerror', (error) => page.problems.push(error.message));
   page.on('console', (message) => { if (/Content Security Policy/.test(message.text())) page.problems.push(message.text()); });
   if (setup) await page.addInitScript(setup);
-  await page.goto(server.url);
+  await page.goto(server.url + path);
   return page;
 }
 
@@ -203,6 +203,46 @@ async function desktop() {
   await page.context().close();
 }
 
+async function pages() {
+  // The Korean address is Korean for everyone, and finds its files one folder up.
+  const korean = await newPage(null, { path: 'ko/' });
+  const failed = [];
+  korean.on('response', (response) => { if (!response.ok()) failed.push(response.url()); });
+  assert.equal(await korean.locator('#openButton').textContent(), '파일 열기');
+  assert.equal(await korean.locator('#guide').isVisible(), true);
+  await korean.locator('#exampleButton').click();
+  await korean.locator('#preview h1', { hasText: '뷰어 둘러보기' }).waitFor();
+  await korean.locator('#preview .katex').first().waitFor();
+  await korean.locator('#mermaidButton').click();
+  await korean.frameLocator('#preview iframe').locator('svg .node').first().waitFor();
+  // Choosing a language changes the address too, and the open note stays.
+  await korean.locator('#languageSelect').selectOption('en');
+  await korean.waitForURL(server.url);
+  assert.equal(await korean.locator('#preview h1').textContent(), '뷰어 둘러보기');
+  await korean.reload();
+  assert.equal(await korean.locator('#openButton').textContent(), 'Open file');
+  await korean.locator('#guide a[hreflang="ko"]').click();
+  await korean.waitForURL('**/ko/');
+  assert.deepEqual(failed, []);
+  assert.deepEqual(korean.problems, []);
+  // It also opens without a connection.
+  await korean.evaluate(() => navigator.serviceWorker.ready);
+  await korean.context().setOffline(true);
+  await korean.reload();
+  await openText(korean, '# 오프라인');
+  await korean.context().close();
+
+  // The first page follows the system until a language is chosen.
+  const first = await newPage(null, { locale: 'ko-KR' });
+  assert.equal(await first.locator('#openButton').textContent(), '파일 열기');
+  await first.locator('#guide a[hreflang="en"]').click();
+  await first.locator('#openButton', { hasText: 'Open file' }).waitFor();
+  // The start screen scrolls instead of losing its top.
+  await first.setViewportSize({ width: 390, height: 420 });
+  assert.ok(await first.locator('.welcome-mark').evaluate((mark) => mark.getBoundingClientRect().top >= document.querySelector('#welcome').getBoundingClientRect().top));
+  await first.context().close();
+}
+
 async function offline() {
   const page = await newPage();
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -216,7 +256,7 @@ async function offline() {
 }
 
 try {
-  const checks = { reading, folder, desktop, offline };
+  const checks = { reading, folder, desktop, pages, offline };
   const results = await Promise.allSettled(Object.values(checks).map((check) => check()));
   results.forEach((result, index) => {
     if (result.status === 'rejected') {

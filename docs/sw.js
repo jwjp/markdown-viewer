@@ -2,7 +2,7 @@
 // so a new version shows up at once. Documents never pass through here.
 const CACHE = 'markdown-viewer-v1';
 const CORE = [
-  './', './style.css', './theme-init.js', './note-model.js', './i18n.js', './markdown-engine.js', './app.js',
+  './', './ko/', './style.css', './theme-init.js', './note-model.js', './i18n.js', './example.js', './markdown-engine.js', './app.js',
   './icon.svg', './manifest.webmanifest',
   './vendor/markdown-it.min.js', './vendor/purify.min.js', './vendor/highlight.min.js',
   './vendor/powershell.min.js', './vendor/dockerfile.min.js',

@@ -79,6 +79,9 @@ try {
   }, vault);
   assert(backlinks.includes('회의록 2026.md') && backlinks.includes('guide.md'));
 
+  // The guide for web visitors stays out of the app.
+  assert.equal(await page.locator('#guide').evaluate((guide) => getComputedStyle(guide).display), 'none');
+
   // A wiki link to the note with the mixed name.
   await page.locator('#preview a', { hasText: '회의록 2026' }).click();
   await waitForNote('회의');

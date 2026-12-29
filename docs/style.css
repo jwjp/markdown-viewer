@@ -336,13 +336,58 @@ a {
 }
 .welcome {
   height: 100%;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   text-align: center;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   padding: 42px 24px;
   background: radial-gradient(circle at 50% 25%, #e9efff 0, transparent 43%);
+}
+/* Auto margins center the start screen and, unlike justify-content, never cut off its top. */
+.welcome > * {
+  flex-shrink: 0;
+}
+.welcome::before,
+.welcome::after {
+  content: "";
+  margin: auto 0;
+}
+.guide {
+  width: min(100%, 640px);
+  margin-top: 44px;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.guide h2 {
+  margin: 22px 0 6px;
+  font-size: 17px;
+}
+.guide ul {
+  margin: 0;
+  padding-left: 20px;
+}
+.guide p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 22px 0 0;
+}
+.guide a {
+  color: var(--blue);
+}
+/* The guide is for visitors of the web page. */
+html[data-app="desktop"] .guide,
+html[data-app="desktop"] #exampleButton {
+  display: none;
+}
+@media (display-mode: standalone) {
+  .guide {
+    display: none;
+  }
 }
 .welcome-mark {
   width: 76px;

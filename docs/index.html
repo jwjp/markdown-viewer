@@ -5,9 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'" />
     <meta name="theme-color" content="#f5f6f8" />
-    <meta name="description" content="A private, read-only Markdown viewer for Windows and the web." />
-    <title>Markdown Viewer</title>
+    <meta name="description" content="Read Markdown files and folders of notes in your browser, with math, highlighted code, and diagrams. Free and open source, and nothing is uploaded." />
+    <title>Markdown Viewer: open .md files in your browser</title>
+    <link rel="canonical" href="https://jiwon.io/markdown-viewer/" />
+    <link rel="alternate" hreflang="en" href="https://jiwon.io/markdown-viewer/" />
+    <link rel="alternate" hreflang="ko" href="https://jiwon.io/markdown-viewer/ko/" />
+    <link rel="alternate" hreflang="x-default" href="https://jiwon.io/markdown-viewer/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Markdown Viewer: open .md files in your browser" />
+    <meta property="og:description" content="Read Markdown files and folders of notes in your browser, with math, highlighted code, and diagrams. Free and open source, and nothing is uploaded." />
+    <meta property="og:url" content="https://jiwon.io/markdown-viewer/" />
+    <meta property="og:image" content="https://jiwon.io/markdown-viewer/images/share-en.png" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./images/icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="stylesheet" href="./style.css" />
     <link rel="stylesheet" href="./vendor/katex/katex.min.css" />
@@ -20,6 +31,7 @@
     <script defer src="./vendor/katex/katex.min.js"></script>
     <script defer src="./note-model.js"></script>
     <script defer src="./i18n.js"></script>
+    <script defer src="./example.js"></script>
     <script defer src="./markdown-engine.js"></script>
     <script defer src="./app.js"></script>
   </head>
@@ -86,6 +98,7 @@
           <div class="welcome-actions">
             <button class="primary-button large" id="welcomeOpenButton" type="button" data-i18n="choose">Choose a Markdown file</button>
             <button class="secondary-button large" id="welcomeFolderButton" type="button" data-i18n="openFolder" hidden>Open folder</button>
+            <button class="secondary-button large" id="exampleButton" type="button" data-i18n="example">See an example</button>
           </div>
           <button class="secondary-button" id="returnButton" type="button" data-i18n="returnToDocument" hidden>Return to document</button>
           <div class="recent" id="recent" hidden>
@@ -94,6 +107,28 @@
           </div>
           <p class="welcome-hint" data-i18n="formats">Supports .md and .markdown · UTF-8, UTF-16, or CP949 · Up to 10 MB</p>
           <input id="fileInput" type="file" accept=".md,.markdown,text/markdown" hidden />
+          <section class="guide" id="guide">
+            <h2 data-i18n="guideCan">What you can do</h2>
+            <ul>
+              <li data-i18n="guideCan1">Read GitHub-style Markdown: tables, task lists, alerts, footnotes, and highlighted code</li>
+              <li data-i18n="guideCan2">See TeX math, and Mermaid diagrams once you turn on Diagrams</li>
+              <li data-i18n="guideCan3">Open a folder of notes, such as an Obsidian vault, and follow its [[wiki links]] and backlinks</li>
+              <li data-i18n="guideCan4">Search a document or every note in the folder, and print or save as PDF</li>
+            </ul>
+            <h2 data-i18n="guideKnow">Good to know</h2>
+            <ul>
+              <li data-i18n="guideKnow1">Your browser opens the file itself. Nothing is uploaded, and no account is needed.</li>
+              <li data-i18n="guideKnow2">This is a viewer, not an editor. Files are never changed.</li>
+              <li data-i18n="guideKnow3">After the first visit it also works without a connection, apart from diagrams. Install it from the browser menu to open it like an app.</li>
+              <li data-i18n="guideKnow4">Opening a folder needs Chrome, Edge, or another browser that can read folders. The Windows app does this too.</li>
+            </ul>
+            <p>
+              <a href="https://github.com/jwjp/markdown-viewer/releases/latest" data-i18n="guideWindows">Windows app</a>
+              <a href="https://github.com/jwjp/markdown-viewer" data-i18n="guideSource">Source code</a>
+              <a href="./" hreflang="en">English</a>
+              <a href="./ko/" hreflang="ko">한국어</a>
+            </p>
+          </section>
         </section>
 
         <div class="reader" id="reader" hidden>

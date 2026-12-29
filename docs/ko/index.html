@@ -1,0 +1,198 @@
+<!doctype html>
+<!-- Made by "npm run pages" from docs/index.html. -->
+<html lang="ko" data-site="../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta name="theme-color" content="#f5f6f8" />
+    <meta name="description" content="마크다운 파일과 노트 폴더를 브라우저에서 바로 읽습니다. 수식, 코드 강조, 다이어그램을 보여 주는 무료 오픈소스 뷰어이며 파일은 업로드하지 않습니다." />
+    <title>마크다운 뷰어: 브라우저에서 .md 파일 열기</title>
+    <link rel="canonical" href="https://jiwon.io/markdown-viewer/ko/" />
+    <link rel="alternate" hreflang="en" href="https://jiwon.io/markdown-viewer/" />
+    <link rel="alternate" hreflang="ko" href="https://jiwon.io/markdown-viewer/ko/" />
+    <link rel="alternate" hreflang="x-default" href="https://jiwon.io/markdown-viewer/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="마크다운 뷰어: 브라우저에서 .md 파일 열기" />
+    <meta property="og:description" content="마크다운 파일과 노트 폴더를 브라우저에서 바로 읽습니다. 수식, 코드 강조, 다이어그램을 보여 주는 무료 오픈소스 뷰어이며 파일은 업로드하지 않습니다." />
+    <meta property="og:url" content="https://jiwon.io/markdown-viewer/ko/" />
+    <meta property="og:image" content="https://jiwon.io/markdown-viewer/images/share-ko.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="../images/icon-192.png" />
+    <link rel="manifest" href="../manifest.webmanifest" />
+    <link rel="stylesheet" href="../style.css" />
+    <link rel="stylesheet" href="../vendor/katex/katex.min.css" />
+    <script src="../theme-init.js"></script>
+    <script defer src="../vendor/markdown-it.min.js"></script>
+    <script defer src="../vendor/purify.min.js"></script>
+    <script defer src="../vendor/highlight.min.js"></script>
+    <script defer src="../vendor/powershell.min.js"></script>
+    <script defer src="../vendor/dockerfile.min.js"></script>
+    <script defer src="../vendor/katex/katex.min.js"></script>
+    <script defer src="../note-model.js"></script>
+    <script defer src="../i18n.js"></script>
+    <script defer src="../example.js"></script>
+    <script defer src="../markdown-engine.js"></script>
+    <script defer src="../app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell" id="dropZone">
+      <header class="topbar">
+        <button class="brand" id="homeButton" type="button" aria-label="Markdown Viewer home">
+          <img src="../icon.svg" alt="" />
+          <span>Markdown Viewer</span>
+        </button>
+        <span class="file-name" id="fileName" aria-live="polite"></span>
+        <div class="top-actions">
+          <span class="local-badge" data-i18n="private">파일은 내 기기에</span>
+          <button class="update-check" id="updateCheckButton" type="button" data-i18n="checkUpdates" hidden>업데이트 확인</button>
+          <button class="icon-button" id="themeButton" type="button" data-i18n-title="theme" aria-label="Toggle theme" title="Toggle theme">◐</button>
+          <select id="languageSelect" aria-label="Language">
+            <option value="en">English</option>
+            <option value="ko">한국어</option>
+          </select>
+          <button class="folder-button" id="folderButton" type="button" data-i18n="openFolder" hidden>폴더 열기</button>
+          <button class="primary-button" id="openButton" type="button" data-i18n="open">파일 열기</button>
+        </div>
+      </header>
+
+      <div class="update-banner" id="updateBanner" role="status" aria-live="polite" hidden>
+        <span id="updateMessage"></span>
+        <button class="primary-button" id="updateInstallButton" type="button" data-i18n="installUpdate" hidden>업데이트 설치</button>
+        <button class="update-dismiss" id="updateDismissButton" type="button" data-i18n-title="dismissUpdate" aria-label="Dismiss update notice" title="Dismiss update notice">×</button>
+      </div>
+
+      <div class="toolbar" id="toolbar" hidden>
+        <div class="nav-group" role="group" aria-label="Document history">
+          <button id="backButton" type="button" data-i18n-title="back" aria-label="Back" title="Back" disabled>←</button>
+          <button id="forwardButton" type="button" data-i18n-title="forward" aria-label="Forward" title="Forward" disabled>→</button>
+        </div>
+        <div class="view-switch" role="group" aria-label="View mode">
+          <button id="previewButton" class="selected" type="button" data-i18n="preview">미리보기</button>
+          <button id="sourceButton" type="button" data-i18n="source">원문</button>
+        </div>
+        <div class="reading-controls" role="group" aria-label="Reading display">
+          <button id="fontSmallerButton" type="button" data-i18n-title="smaller" aria-label="Smaller text" title="Smaller text">A−</button>
+          <button id="fontLargerButton" type="button" data-i18n-title="larger" aria-label="Larger text" title="Larger text">A+</button>
+          <button id="widthButton" type="button" data-i18n-title="widthNormal" aria-label="Normal width" title="Normal width">↔</button>
+        </div>
+        <div class="toolbar-spacer"></div>
+        <div class="search-group" id="searchGroup">
+          <input id="searchInput" type="search" data-i18n-placeholder="search" placeholder="Find in document" aria-label="Find in document" />
+          <span id="searchCount" aria-live="polite"></span>
+          <button id="previousButton" type="button" data-i18n-title="previousMatch" aria-label="Previous match" title="Previous match">↑</button>
+          <button id="nextButton" type="button" data-i18n-title="nextMatch" aria-label="Next match" title="Next match">↓</button>
+        </div>
+        <button class="outline-toggle" id="focusButton" type="button" data-i18n="focus" aria-pressed="false">집중</button>
+        <button class="outline-toggle" id="printButton" type="button" data-i18n="print">인쇄</button>
+        <button class="outline-toggle" id="mermaidButton" type="button" data-i18n="diagrams" aria-pressed="false">다이어그램</button>
+        <button class="outline-toggle" id="outlineButton" type="button">Outline</button>
+      </div>
+
+      <main class="main-area" id="mainArea">
+        <section class="welcome" id="welcome">
+          <div class="welcome-mark"><img src="../icon.svg" alt="" /></div>
+          <p class="eyebrow" data-i18n="eyebrow">읽기에 집중하는 공간</p>
+          <h1 data-i18n="welcomeTitle">마크다운을 편안하게 읽으세요.</h1>
+          <p class="welcome-copy" data-i18n="welcomeCopy">마크다운 파일이나 노트 폴더를 여세요. 문서는 기기 밖으로 전송되지 않습니다.</p>
+          <div class="welcome-actions">
+            <button class="primary-button large" id="welcomeOpenButton" type="button" data-i18n="choose">마크다운 파일 선택</button>
+            <button class="secondary-button large" id="welcomeFolderButton" type="button" data-i18n="openFolder" hidden>폴더 열기</button>
+            <button class="secondary-button large" id="exampleButton" type="button" data-i18n="example">예시 문서 보기</button>
+          </div>
+          <button class="secondary-button" id="returnButton" type="button" data-i18n="returnToDocument" hidden>문서로 돌아가기</button>
+          <div class="recent" id="recent" hidden>
+            <div class="recent-heading" data-i18n="recent">최근 파일</div>
+            <div id="recentList"></div>
+          </div>
+          <p class="welcome-hint" data-i18n="formats">.md 및 .markdown · UTF-8, UTF-16, CP949 · 최대 10 MB</p>
+          <input id="fileInput" type="file" accept=".md,.markdown,text/markdown" hidden />
+          <section class="guide" id="guide">
+            <h2 data-i18n="guideCan">할 수 있는 일</h2>
+            <ul>
+              <li data-i18n="guideCan1">표, 할 일 목록, 알림 상자, 각주, 코드 강조가 있는 GitHub 방식 마크다운 읽기</li>
+              <li data-i18n="guideCan2">TeX 수식 보기. 다이어그램을 켜면 Mermaid도 표시</li>
+              <li data-i18n="guideCan3">Obsidian 보관함 같은 노트 폴더를 열고 [[위키 링크]]와 백링크 따라가기</li>
+              <li data-i18n="guideCan4">문서나 폴더 전체에서 찾기, 인쇄하거나 PDF로 저장하기</li>
+            </ul>
+            <h2 data-i18n="guideKnow">알아 둘 점</h2>
+            <ul>
+              <li data-i18n="guideKnow1">브라우저가 파일을 직접 엽니다. 파일을 서버로 올리지 않고, 가입도 필요 없습니다.</li>
+              <li data-i18n="guideKnow2">보기 전용이라 파일을 고치지 않습니다.</li>
+              <li data-i18n="guideKnow3">한 번 방문한 뒤에는 다이어그램을 빼고 인터넷 없이도 쓸 수 있습니다. 브라우저 메뉴에서 설치하면 앱처럼 열 수 있습니다.</li>
+              <li data-i18n="guideKnow4">폴더를 열려면 Chrome이나 Edge처럼 폴더를 읽을 수 있는 브라우저가 필요합니다. Windows 앱에서도 열 수 있습니다.</li>
+            </ul>
+            <p>
+              <a href="https://github.com/jwjp/markdown-viewer/releases/latest" data-i18n="guideWindows">Windows 앱</a>
+              <a href="https://github.com/jwjp/markdown-viewer" data-i18n="guideSource">소스 코드</a>
+              <a href="../" hreflang="en">English</a>
+              <a href="../ko/" hreflang="ko">한국어</a>
+            </p>
+          </section>
+        </section>
+
+        <div class="reader" id="reader" hidden>
+          <aside class="sidebar" id="sidebar" hidden>
+            <section class="files" id="filesPanel" hidden>
+              <div class="files-bar">
+                <div class="outline-heading" data-i18n="files">파일</div>
+                <button class="files-jump" id="quickSwitchButton" type="button" data-i18n="quickJump" data-i18n-title="quickSwitchHint" title="Open a note (Ctrl+K)">이동</button>
+              </div>
+              <input id="fileFilter" class="file-filter" type="search" data-i18n-placeholder="filterFiles" placeholder="Filter files" aria-label="Filter files" />
+              <div id="tagList" class="tag-list" hidden></div>
+              <p class="library-note" id="libraryNote" data-i18n="libraryTruncated" hidden>앞부분 500개의 마크다운 파일만 표시합니다.</p>
+              <div id="fileHits" class="file-hits" hidden></div>
+              <nav id="fileList"></nav>
+            </section>
+            <section class="backlinks" id="backlinksPanel" hidden>
+              <div class="outline-heading" data-i18n="backlinks">연결된 노트</div>
+              <nav id="backlinkList"></nav>
+            </section>
+            <section class="backlinks" id="outgoingPanel" hidden>
+              <div class="outline-heading" data-i18n="outgoing">연결한 노트</div>
+              <nav id="outgoingList"></nav>
+            </section>
+            <section class="outline" id="outlinePanel" aria-label="Document outline">
+              <div class="outline-heading" data-i18n="onThisPage">이 문서의 목차</div>
+              <nav id="outlineList"></nav>
+            </section>
+          </aside>
+          <div class="document-scroller" id="documentScroller" tabindex="-1">
+            <article class="markdown-body" id="preview" aria-label="Markdown preview"></article>
+            <pre class="source-body" id="source" hidden><code id="sourceText"></code></pre>
+            <footer class="document-footer" id="documentFooter"></footer>
+          </div>
+        </div>
+      </main>
+
+      <div class="drop-overlay" id="dropOverlay" hidden><span data-i18n="drop">마크다운 파일을 놓아 여세요</span></div>
+      <div class="peek" id="peek" hidden>
+        <button class="peek-card" id="peekOpen" type="button">
+          <span class="peek-title" id="peekTitle"></span>
+          <span class="peek-path" id="peekPath"></span>
+          <span class="peek-excerpt" id="peekExcerpt"></span>
+        </button>
+      </div>
+      <div class="quick-switch" id="quickSwitch" hidden>
+        <div class="quick-switch-panel" role="dialog" aria-modal="true" aria-labelledby="quickSwitchLabel">
+          <div class="quick-switch-heading" id="quickSwitchLabel" data-i18n="quickSwitch">노트 열기</div>
+          <input id="quickSwitchInput" type="search" data-i18n-placeholder="quickSwitchPlaceholder" placeholder="Title, file, or tag" aria-label="Open a note" autocomplete="off" spellcheck="false" />
+          <div id="quickSwitchList" role="listbox"></div>
+          <p class="quick-empty" id="quickSwitchEmpty" hidden></p>
+        </div>
+      </div>
+      <button class="focus-exit" id="focusExit" type="button" data-i18n="focusExit" hidden>막대 보기</button>
+      <div class="lightbox" id="lightbox" hidden>
+        <button class="lightbox-nav lightbox-prev" id="lightboxPrev" type="button" data-i18n-title="previousImage" aria-label="Previous image" title="Previous image" hidden>‹</button>
+        <img id="lightboxImage" alt="" />
+        <button class="lightbox-nav lightbox-next" id="lightboxNext" type="button" data-i18n-title="nextImage" aria-label="Next image" title="Next image" hidden>›</button>
+        <button class="lightbox-close" id="lightboxClose" type="button" data-i18n-title="closeImage" aria-label="Close image" title="Close image">×</button>
+      </div>
+      <div class="footnote-pop" id="footnotePop" hidden>
+        <div id="footnotePopBody"></div>
+      </div>
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    </div>
+  </body>
+</html>

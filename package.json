@@ -1,10 +1,11 @@
 {
   "name": "markdown-viewer",
   "private": true,
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Offline, read-only Markdown viewer for Windows and the web",
   "scripts": {
     "vendor": "node scripts/copy-vendor.mjs",
+    "pages": "node scripts/build-pages.mjs",
     "test:model": "node tests/note-model.mjs",
     "test:smoke": "node tests/smoke.mjs",
     "test:features": "node tests/features.mjs",
