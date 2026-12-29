@@ -218,6 +218,8 @@ async function pages() {
   // Choosing a language changes the address too, and the open note stays.
   await korean.locator('#languageSelect').selectOption('en');
   await korean.waitForURL(server.url);
+  assert.deepEqual(await korean.locator('#guide a[hreflang], link[rel="icon"], link[rel="manifest"]').evaluateAll((links) => links.map((link) => link.href)),
+    ['icon.svg', 'manifest.webmanifest', '', 'ko/'].map((path) => server.url + path));
   assert.equal(await korean.locator('#preview h1').textContent(), '뷰어 둘러보기');
   await korean.reload();
   assert.equal(await korean.locator('#openButton').textContent(), 'Open file');
