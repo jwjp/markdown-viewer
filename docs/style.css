@@ -798,6 +798,9 @@ a {
   overflow: auto;
   scroll-behavior: smooth;
 }
+.document-scroller:focus {
+  outline: none;
+}
 .markdown-body,
 .source-body,
 .document-footer {
@@ -915,6 +918,25 @@ a {
   max-width: 100%;
   height: auto;
   border-radius: 6px;
+}
+.markdown-body kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface-soft);
+  font-family: var(--mono-font);
+  font-size: 0.8em;
+}
+.markdown-body details {
+  margin: 0 0 1.25em;
+}
+.markdown-body summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.markdown-body details[open] > summary {
+  margin-bottom: 0.6em;
 }
 .markdown-body hr {
   border: 0;
@@ -1091,6 +1113,10 @@ html[data-focus="true"] .sidebar {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--alert, var(--blue));
+}
+.markdown-body .alert-title:not([data-alert]) {
+  text-transform: none;
+  letter-spacing: 0;
 }
 .alert-note { --alert: #346fe2; }
 .alert-tip { --alert: #1d7a45; }
@@ -1376,6 +1402,19 @@ html[data-theme="dark"] .update-banner {
   }
 }
 @media print {
+  /* Paper is white in every theme. */
+  html[data-theme="dark"] {
+    color-scheme: light;
+    --surface: #fff;
+    --surface-soft: #f8f9fb;
+    --line: #d5dae3;
+    --text: #000;
+    --muted: #4c5768;
+    --code: #f2f4f8;
+  }
+  html[data-theme="dark"] .markdown-body pre [class^="hljs-"] {
+    color: #000;
+  }
   .topbar,
   .toolbar,
   .update-banner,

@@ -1,12 +1,13 @@
 {
   "name": "markdown-viewer",
   "private": true,
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Offline, read-only Markdown viewer for Windows and the web",
   "scripts": {
     "vendor": "node scripts/copy-vendor.mjs",
     "test:model": "node tests/note-model.mjs",
     "test:smoke": "node tests/smoke.mjs",
+    "test:features": "node tests/features.mjs",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build --config src-tauri/tauri.local.conf.json",
@@ -14,12 +15,12 @@
   },
   "devDependencies": {
     "@fontsource/noto-serif-kr": "5.3.2",
-    "@highlightjs/cdn-assets": "11.12.0",
+    "@highlightjs/cdn-assets": "11.13.0",
     "@tauri-apps/cli": "2.13.1",
-    "dompurify": "3.5.1",
-    "katex": "0.19.1",
-    "markdown-it": "15.1.0",
+    "dompurify": "3.5.2",
+    "katex": "0.19.4",
+    "markdown-it": "15.2.2",
     "mermaid": "12.4.1",
-    "playwright-core": "1.66.0"
+    "playwright-core": "1.66.1"
   }
 }

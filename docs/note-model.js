@@ -92,6 +92,17 @@
     tags.push(collapsed);
   }
 
+  const MATTER_FIELD = /^([\p{L}\p{N}_][\p{L}\p{N}_. -]*):\s*(.*)$/u;
+
+  // The value of an unfinished `[` or `{` runs on until its closing bracket.
+  function flowCloser(raw) {
+    const closer = raw.startsWith('[') ? ']' : (raw.startsWith('{') ? '}' : '');
+    return closer && !raw.endsWith(closer) ? closer : '';
+  }
+
+  // Front matter is a list of `key: value` lines. Only the title, tags, and
+  // aliases are read. Comments, nested values, and lists under other keys are
+  // skipped, and a line that cannot be YAML leaves the block in the note.
   function validFrontMatter(text) {
     const match = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)/.exec(text);
     if (!match) return null;
@@ -100,38 +111,39 @@
     const aliases = [];
     const seen = new Set();
     const aliasSeen = new Set();
-    let listOpen = false;
     let listKey = '';
-    for (const line of (match[1] || '').split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      if (listOpen) {
-        const item = /^\s*-\s+([\s\S]*)$/.exec(line);
-        if (item) {
-          const value = unquoteTitle(item[1].trim());
-          if (listKey === 'aliases') addTag(aliases, aliasSeen, value);
-          else addTag(tags, seen, value);
-          continue;
-        }
-        listOpen = false;
-        listKey = '';
-      }
-      const field = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
-      if (!field) return null;
-      const key = field[1].toLowerCase();
-      const raw = field[2].trim();
-      if ((key === 'tags' || key === 'tag' || key === 'aliases' || key === 'alias') && !raw) {
-        listOpen = true;
-        listKey = key === 'aliases' || key === 'alias' ? 'aliases' : 'tags';
-        fields.push([key, '']);
+    let started = false;
+    const lines = (match[1] || '').split(/\r?\n/);
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const item = /^\s*-(?:\s+([\s\S]*))?$/.exec(line);
+      if (started && item) {
+        const value = unquoteTitle((item[1] || '').trim());
+        if (listKey === 'aliases') addTag(aliases, aliasSeen, value);
+        else if (listKey === 'tags') addTag(tags, seen, value);
         continue;
       }
-      if (key === 'tags' || key === 'tag') {
-        for (const part of splitTagValue(raw)) addTag(tags, seen, part);
+      if (started && /^[ \t]/.test(line)) continue;
+      const field = MATTER_FIELD.exec(line);
+      if (!field) return null;
+      started = true;
+      listKey = '';
+      const key = field[1].trimEnd().toLowerCase();
+      let raw = field[2].trim();
+      const closer = flowCloser(raw);
+      while (closer && !raw.endsWith(closer)) {
+        index += 1;
+        if (index >= lines.length) return null;
+        raw = `${raw} ${lines[index].trim()}`.trimEnd();
       }
-      if (key === 'aliases' || key === 'alias') {
-        for (const part of splitTagValue(raw)) addTag(aliases, aliasSeen, part);
-      }
-      fields.push([key, unquoteTitle(raw)]);
+      const list = key === 'tags' || key === 'tag' ? 'tags' : (key === 'aliases' || key === 'alias' ? 'aliases' : '');
+      if (list && !raw) listKey = list;
+      else if (list === 'tags') for (const part of splitTagValue(raw)) addTag(tags, seen, part);
+      else if (list === 'aliases') for (const part of splitTagValue(raw)) addTag(aliases, aliasSeen, part);
+      // `title: >` starts a block of text. It is not a title.
+      fields.push([key, /^[>|][+-]?$/.test(raw) ? '' : unquoteTitle(raw)]);
     }
     return { fields, body: text.slice(match[0].length), tags, aliases };
   }
@@ -146,19 +158,24 @@
     return cleanTitle(text);
   }
 
+  // Tracks ``` and ~~~ blocks. `inside` covers the fence lines and the code.
+  function nextFence(line, fence) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) return { fence, inside: Boolean(fence) };
+    const marker = match[1][0];
+    if (!fence) return { fence: { marker, length: match[1].length }, inside: true };
+    const closes = fence.marker === marker && match[1].length >= fence.length && match[2].trim() === '';
+    return { fence: closes ? null : fence, inside: true };
+  }
+
   function firstHeading(text) {
     const lines = text.split(/\r?\n/);
     let fence = null;
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
-      const fenceMatch = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
-      if (fenceMatch) {
-        const marker = fenceMatch[2][0];
-        if (!fence) fence = { marker, length: fenceMatch[2].length };
-        else if (fence.marker === marker && fenceMatch[2].length >= fence.length && fenceMatch[3].trim() === '') fence = null;
-        continue;
-      }
-      if (fence) continue;
+      const state = nextFence(line, fence);
+      fence = state.fence;
+      if (state.inside) continue;
       const atx = /^( {0,3})(#{1,6})[ \t]+(.*)$/.exec(line);
       if (atx) {
         const heading = atx[3].trim().replace(/\s+#+\s*$/, '').trim();
@@ -263,77 +280,159 @@
 
   function isImageFile(target) {
     const file = String(target || '').split('#')[0].trim().replace(/\\/g, '/');
-    return /\.(png|jpe?g|gif|webp)$/i.test(file);
+    return /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i.test(file);
   }
 
-  function wikiFileTargets(text) {
+  function safeDecode(value) {
+    try { return decodeURIComponent(value); } catch { return value; }
+  }
+
+  // The destination of a Markdown link that starts right after `](`.
+  function linkDestination(line, from) {
+    let index = from;
+    while (line[index] === ' ' || line[index] === '\t') index += 1;
+    if (line[index] === '<') {
+      const end = line.indexOf('>', index);
+      return end === -1 ? '' : line.slice(index + 1, end);
+    }
+    const start = index;
+    let depth = 0;
+    for (; index < line.length; index += 1) {
+      const ch = line[index];
+      if (ch === ' ' || ch === '\t') break;
+      if (ch === '(') depth += 1;
+      if (ch === ')') {
+        if (!depth) break;
+        depth -= 1;
+      }
+    }
+    return index < line.length ? line.slice(start, index) : '';
+  }
+
+  // The note path in a Markdown link, or '' when the link leaves the folder.
+  function notePath(destination) {
+    const path = safeDecode(destination.split(/[?#]/)[0]).replace(/\\/g, '/').trim();
+    if (!path || path.startsWith('/') || path.includes(':')) return '';
+    return /\.(md|markdown)$/i.test(path) ? path : '';
+  }
+
+  // Links to other notes, outside code: [[name]] targets, and relative Markdown
+  // links, which carry `path: true` because they are resolved from the note.
+  function noteLinks(text) {
     const lines = text.split(/\r?\n/);
     let fence = null;
     const found = [];
     for (let number = 0; number < lines.length; number += 1) {
       const line = lines[number];
-      const fenceMatch = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
-      if (fenceMatch) {
-        const marker = fenceMatch[2][0];
-        if (!fence) fence = { marker, length: fenceMatch[2].length };
-        else if (fence.marker === marker && fenceMatch[2].length >= fence.length && fenceMatch[3].trim() === '') fence = null;
-        continue;
-      }
-      if (fence) continue;
-      const pattern = /\[\[([^\]\n]+?)\]\]/g;
-      let match;
+      const state = nextFence(line, fence);
+      fence = state.fence;
+      if (state.inside) continue;
+      if (!line.includes('[[') && !line.includes('](')) continue;
       const masked = maskInlineCode(line);
-      while ((match = pattern.exec(masked))) {
-        const raw = match[1];
-        const pipe = raw.indexOf('|');
-        const head = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
-        const filePart = head.split('#')[0].trim();
-        if (!filePart) continue;
-        if (match.index > 0 && masked[match.index - 1] === '!' && isImageFile(filePart)) continue;
-        const snippet = line.trim();
-        found.push({
-          line: number + 1,
-          target: filePart,
-          snippet: snippet.length > 160 ? `${snippet.slice(0, 157)}…` : snippet
-        });
+      const trimmed = line.trim();
+      const chars = [...trimmed];
+      const snippet = chars.length > 160 ? `${chars.slice(0, 157).join('')}…` : trimmed;
+      let index = 0;
+      while (index + 1 < masked.length) {
+        if (masked.startsWith('[[', index)) {
+          const end = masked.indexOf(']]', index + 2);
+          if (end !== -1) {
+            const target = masked.slice(index + 2, end).split('|')[0].split('#')[0].trim();
+            const image = index > 0 && masked[index - 1] === '!' && isImageFile(target);
+            if (target && !image) found.push({ line: number + 1, target, path: false, snippet });
+            index = end + 2;
+            continue;
+          }
+        }
+        if (masked.startsWith('](', index)) {
+          const target = notePath(linkDestination(masked, index + 2));
+          if (target) found.push({ line: number + 1, target, path: true, snippet });
+          index += 2;
+          continue;
+        }
+        index += 1;
       }
     }
     return found;
   }
 
-  function sectionBody(body, heading) {
-    const wanted = String(heading || '').trim().toLocaleLowerCase();
-    if (!wanted) return '';
-    const lines = String(body || '').split(/\r?\n/);
-    let start = -1;
-    let level = 0;
-    for (let index = 0; index < lines.length; index += 1) {
-      const atx = /^( {0,3})(#{1,6})[ \t]+(.*)$/.exec(lines[index]);
-      if (!atx) continue;
-      const title = atx[3].trim().replace(/\s+#+\s*$/, '').trim();
-      if (start === -1) {
-        if (title.toLocaleLowerCase() === wanted) {
-          start = index + 1;
-          level = atx[2].length;
-        }
+  // Joins a relative link to the folder of `fromRelative`. A link that climbs
+  // out of the opened folder is null.
+  function resolveRelative(fromRelative, link) {
+    const stack = String(fromRelative || '').replace(/\\/g, '/').split('/').slice(0, -1).filter(Boolean);
+    for (const part of String(link || '').split(/[\\/]/)) {
+      if (!part || part === '.') continue;
+      if (part === '..') {
+        if (!stack.length) return null;
+        stack.pop();
         continue;
       }
-      if (atx[2].length <= level) return lines.slice(start, index).join('\n');
+      if (part.includes(':')) return null;
+      stack.push(part);
     }
-    return start === -1 ? '' : lines.slice(start).join('\n');
+    return stack.join('/');
   }
 
+  function matchNoteLink(files, link, fromRelative) {
+    if (!link.path) return matchLibraryFile(files, link.target, fromRelative);
+    const wanted = resolveRelative(fromRelative, link.target);
+    if (!wanted) return { file: null, ambiguous: false };
+    const relative = (file) => file.relative.replace(/\\/g, '/');
+    const key = wanted.toLocaleLowerCase();
+    const file = files.find((item) => relative(item) === wanted)
+      || files.find((item) => relative(item).toLocaleLowerCase() === key);
+    return { file: file || null, ambiguous: false };
+  }
+
+  // Every heading outside code, with the line where it starts and where its text ends.
+  function headingLines(lines) {
+    const found = [];
+    let fence = null;
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const state = nextFence(line, fence);
+      fence = state.fence;
+      if (state.inside) continue;
+      const atx = /^( {0,3})(#{1,6})[ \t]+(.*)$/.exec(line);
+      if (atx) {
+        const title = atx[3].trim().replace(/\s+#+\s*$/, '').trim();
+        found.push({ start: index, bodyStart: index + 1, level: atx[2].length, title });
+        continue;
+      }
+      const underline = /^ {0,3}(=+|-+)[ \t]*$/.exec(lines[index + 1] || '');
+      if (underline && line.trim() && !/^(?: {4}|\t| {0,3}(?:[#>*+\-`|]|\d+[.)] ))/.test(line)) {
+        found.push({ start: index, bodyStart: index + 2, level: underline[1][0] === '=' ? 1 : 2, title: line.trim() });
+        index += 1;
+      }
+    }
+    return found;
+  }
+
+  function findSection(body, wanted) {
+    const lines = String(body || '').split(/\r?\n/);
+    const headings = headingLines(lines);
+    const at = headings.findIndex((heading) => heading.title && sameHeading(heading.title, wanted));
+    if (at === -1) return null;
+    const next = headings.slice(at + 1).find((heading) => heading.level <= headings[at].level);
+    return { lines, start: headings[at].start, bodyStart: headings[at].bodyStart, end: next ? next.start : lines.length };
+  }
+
+  // The same rule as GitHub, so a table of contents written for GitHub works:
+  // punctuation is dropped and every space becomes its own hyphen.
   function slugify(value) {
     const slug = String(value || '').trim().toLocaleLowerCase()
-      .replace(/[^\p{L}\p{N}\s-]/gu, '')
-      .replace(/\s+/g, '-');
+      .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\s-]/gu, '')
+      .replace(/\s/g, '-');
     return slug || 'section';
   }
 
+  // Ignores how punctuation and spaces were written, for hand-written links.
+  function looseSlug(value) {
+    return slugify(value).replace(/[-_]+/g, '-').replace(/^-|-$/g, '');
+  }
+
   function sameHeading(title, wanted) {
-    if (title.toLocaleLowerCase() === wanted.toLocaleLowerCase()) return true;
-    const slug = slugify(title);
-    return slug === slugify(wanted) || slug === wanted.trim().toLocaleLowerCase();
+    return title.toLocaleLowerCase() === wanted.toLocaleLowerCase() || looseSlug(title) === looseSlug(wanted);
   }
 
   function takeChars(text, limit) {
@@ -361,28 +460,9 @@
       const capped = capEmbed(body);
       return { text: capped.text, missing: false, truncated: capped.truncated };
     }
-    const lines = String(body || '').split(/\r?\n/);
-    let start = -1;
-    let level = 0;
-    let end = lines.length;
-    for (let index = 0; index < lines.length; index += 1) {
-      const atx = /^( {0,3})(#{1,6})[ \t]+(.*)$/.exec(lines[index]);
-      if (!atx) continue;
-      const title = atx[3].trim().replace(/\s+#+\s*$/, '').trim();
-      if (start === -1) {
-        if (title && sameHeading(title, wanted)) {
-          start = index;
-          level = atx[2].length;
-        }
-        continue;
-      }
-      if (atx[2].length <= level) {
-        end = index;
-        break;
-      }
-    }
-    if (start === -1) return { text: '', missing: true, truncated: false };
-    const capped = capEmbed(lines.slice(start, end).join('\n'));
+    const section = findSection(body, wanted);
+    if (!section) return { text: '', missing: true, truncated: false };
+    const capped = capEmbed(section.lines.slice(section.start, section.end).join('\n'));
     return { text: capped.text, missing: false, truncated: capped.truncated };
   }
 
@@ -395,6 +475,9 @@
   }
 
   function searchHits(text, query) {
+    // Most notes do not match. Rule them out before folding every character.
+    // A Greek sigma lowercases by position, so those searches take the slow path.
+    if (!/[Σσς]/.test(query) && !String(text || '').toLocaleLowerCase().includes(String(query || '').toLocaleLowerCase())) return [];
     const chars = [...String(text || '')];
     const folded = [];
     for (let index = 0; index < chars.length; index += 1) {
@@ -449,15 +532,17 @@
 
   function noteExcerpt(text, heading) {
     const preview = previewDocument(text);
-    const section = sectionBody(preview.body, heading);
-    const source = section || preview.body || '';
+    const wanted = String(heading || '').trim();
+    const section = wanted ? findSection(preview.body, wanted) : null;
+    const source = section ? section.lines.slice(section.bodyStart, section.end).join('\n') : preview.body;
     const plain = source
       .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/`[^`]*`/g, ' ')
-      .replace(/!\[[^\]]*]\([^)]*\)/g, ' ')
-      .replace(/\[[^\]]*]\([^)]*\)/g, ' ')
+      .replace(/<!--[\s\S]*?-->|%%[\s\S]*?%%|<\/?[a-z][^<>\n]*>/gi, ' ')
+      .replace(/!\[\[[^\]\n]*]]|!\[[^\]]*]\([^)]*\)/g, ' ')
+      .replace(/\[\[(?:[^\]|\n]*\|)?([^\]|\n]*)]]/g, '$1')
+      .replace(/\[([^\]]*)]\([^)]*\)/g, '$1')
       .replace(/^#{1,6}[ \t]+/gm, '')
-      .replace(/[*_~>#-]+/g, ' ')
+      .replace(/[*~`>#]+|(?<![\p{L}\p{N}])[_-]+|[_-]+(?![\p{L}\p{N}])/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim();
     const chars = [...plain];
@@ -472,7 +557,12 @@
     findLibraryFile,
     matchLibraryFile,
     isImageFile,
-    wikiFileTargets,
+    noteLinks,
+    matchNoteLink,
+    resolveRelative,
+    safeDecode,
+    slugify,
+    looseSlug,
     noteExcerpt,
     embedSection,
     indexedLimit,

@@ -19,6 +19,8 @@ const MAX_DOCUMENT_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LIBRARY_FILES: usize = 500;
 const MAX_LIBRARY_DEPTH: u32 = 8;
+/// Directory entries checked while looking for an image by its name.
+const MAX_IMAGE_SCAN: usize = 20_000;
 const MAX_SEARCH_HITS: usize = 80;
 const MAX_BACKLINKS: usize = 40;
 const MAX_HITS_PER_FILE: usize = 5;
@@ -75,8 +77,8 @@ fn read_document_path(path: &Path) -> Result<Document, String> {
     if !is_markdown(path) {
         return Err("Choose a .md or .markdown file".into());
     }
-    let size = fs::metadata(path).map_err(|error| error.to_string())?.len();
-    if size > MAX_DOCUMENT_BYTES {
+    let stamp = stamp_of(&fs::metadata(path).map_err(|error| error.to_string())?);
+    if stamp.len > MAX_DOCUMENT_BYTES {
         return Err("The document exceeds the 10 MB limit".into());
     }
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
@@ -90,6 +92,7 @@ fn read_document_path(path: &Path) -> Result<Document, String> {
             .into_owned(),
         path: canonical.to_string_lossy().into_owned(),
         text,
+        stamp,
     })
 }
 
@@ -122,11 +125,21 @@ fn mime_for(path: &Path) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "gif" => Some("image/gif"),
         "webp" => Some("image/webp"),
+        "avif" => Some("image/avif"),
+        "bmp" => Some("image/bmp"),
+        // Shown through <img>, where an SVG cannot run scripts or load files.
+        "svg" => Some("image/svg+xml"),
         _ => None,
     }
 }
 
-fn resolve_image(document: &Path, image_path: &str) -> Result<PathBuf, String> {
+/// Images load from the note's folder. When the note is inside the folder open
+/// in the viewer, they may come from anywhere in that folder.
+fn resolve_image(
+    document: &Path,
+    image_path: &str,
+    library: Option<&Path>,
+) -> Result<PathBuf, String> {
     if !is_markdown(document) || image_path.contains(':') || Path::new(image_path).is_absolute() {
         return Err("Invalid image path".into());
     }
@@ -143,17 +156,60 @@ fn resolve_image(document: &Path, image_path: &str) -> Result<PathBuf, String> {
     {
         return Err("Invalid image path".into());
     }
+    let allowed = library
+        .and_then(|root| root.canonicalize().ok())
+        .filter(|root| base.starts_with(root))
+        .unwrap_or_else(|| base.clone());
     let image = base
         .join(relative)
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    if !image.starts_with(&base) {
+    if !image.starts_with(&allowed) {
         return Err("Image is outside the document folder".into());
     }
     if mime_for(&image).is_none() {
         return Err("Unsupported image type".into());
     }
     Ok(image)
+}
+
+/// `![[photo.png]]` names an image that may sit in another folder, such as
+/// `attachments`. The match closest to the top of the opened folder wins.
+fn find_image_by_name(library: &Path, name: &str) -> Option<PathBuf> {
+    let wanted = name.to_lowercase();
+    if wanted.contains(['/', '\\', ':']) || mime_for(Path::new(&wanted)).is_none() {
+        return None;
+    }
+    let mut folders = vec![library.canonicalize().ok()?];
+    let mut visited = 0;
+    for _ in 0..=MAX_LIBRARY_DEPTH {
+        let mut deeper = Vec::new();
+        for folder in folders {
+            let Ok(entries) = fs::read_dir(&folder) else {
+                continue;
+            };
+            let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                visited += 1;
+                if visited > MAX_IMAGE_SCAN {
+                    return None;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                match entry.file_type() {
+                    Ok(kind) if kind.is_file() && name.to_lowercase() == wanted => {
+                        return Some(entry.path());
+                    }
+                    Ok(kind) if kind.is_dir() && !skip_directory(&name) => {
+                        deeper.push(entry.path());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        folders = deeper;
+    }
+    None
 }
 
 fn skip_directory(name: &str) -> bool {
@@ -380,7 +436,10 @@ fn with_folder_index<T>(
 ) -> Result<T, String> {
     let collected = collect_markdown(directory)?;
     let signature = content_signature(&collected.paths);
-    let mut slot = cache.slot.lock().map_err(|error| error.to_string())?;
+    let mut slot = cache
+        .slot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let current = matches!(
         slot.as_ref(),
         Some(saved) if saved.root == collected.root && saved.signature == signature
@@ -488,64 +547,88 @@ fn valid_front_matter(text: &str) -> Option<(NoteMatter, &str)> {
     None
 }
 
-/// Front matter is `key: value` lines. A YAML list is accepted only under an
-/// empty `tags:`, `tag:`, `aliases:`, or `alias:` key. Any other shape makes
-/// the block invalid.
+/// Front matter is a list of `key: value` lines. Only the title, tags, and
+/// aliases are read. Comments, nested values, and lists under other keys are
+/// skipped, and a line that cannot be YAML makes the block invalid.
 fn parse_front_matter(block: &str) -> Option<NoteMatter> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum List {
+        None,
+        Tags,
+        Aliases,
+    }
     let mut title = None;
     let mut tags = Vec::new();
     let mut aliases = Vec::new();
     let mut seen = HashSet::new();
     let mut alias_seen = HashSet::new();
-    let mut list_open = false;
-    let mut list_aliases = false;
-    for line in block.lines() {
-        if line.trim().is_empty() {
+    let mut open_list = List::None;
+    let mut started = false;
+    let mut lines = block.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if list_open {
-            if let Some(item) = tag_list_item(line) {
-                if list_aliases {
-                    add_tag(&mut aliases, &mut alias_seen, &item);
-                } else {
-                    add_tag(&mut tags, &mut seen, &item);
+        if started {
+            if let Some(item) = list_item(line) {
+                match open_list {
+                    List::Tags => add_tag(&mut tags, &mut seen, &item),
+                    List::Aliases => add_tag(&mut aliases, &mut alias_seen, &item),
+                    List::None => {}
                 }
                 continue;
             }
-            list_open = false;
-            list_aliases = false;
+            if line.starts_with([' ', '\t']) {
+                continue;
+            }
         }
-        let Some((key, raw)) = line.split_once(':') else {
-            return None;
-        };
-        if key.is_empty()
+        let (key, raw) = line.split_once(':')?;
+        if !key.starts_with(|ch: char| ch.is_alphanumeric() || ch == '_')
             || !key
                 .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '.' | ' ' | '-'))
         {
             return None;
         }
-        let key = key.to_ascii_lowercase();
-        let raw = raw.trim();
-        if matches!(key.as_str(), "tags" | "tag" | "aliases" | "alias") && raw.is_empty() {
-            list_open = true;
-            list_aliases = key == "aliases" || key == "alias";
+        started = true;
+        open_list = List::None;
+        let key = key.trim_end().to_lowercase();
+        let mut raw = raw.trim().to_string();
+        // The value of an unfinished `[` or `{` runs on until its closing bracket.
+        let closer = match raw.chars().next() {
+            Some('[') => Some(']'),
+            Some('{') => Some('}'),
+            _ => None,
+        };
+        if let Some(closer) = closer {
+            while !raw.ends_with(closer) {
+                let next = lines.next()?.trim();
+                if !next.is_empty() {
+                    raw.push(' ');
+                    raw.push_str(next);
+                }
+            }
+        }
+        let list = match key.as_str() {
+            "tags" | "tag" => List::Tags,
+            "aliases" | "alias" => List::Aliases,
+            _ => List::None,
+        };
+        if raw.is_empty() {
+            open_list = list;
             continue;
         }
-        if key == "title" && title.is_none() {
-            let value = unquote(raw);
-            if !value.is_empty() {
-                title = Some(value);
-            }
+        // `title: >` starts a block of text. It is not a title.
+        let block_text = matches!(raw.as_str(), ">" | "|" | ">-" | "|-" | ">+" | "|+");
+        if key == "title" && title.is_none() && !block_text {
+            title = Some(unquote(&raw)).filter(|value| !value.is_empty());
         }
-        if key == "tags" || key == "tag" {
-            for part in split_tag_value(raw) {
-                add_tag(&mut tags, &mut seen, &part);
-            }
-        }
-        if key == "aliases" || key == "alias" {
-            for part in split_tag_value(raw) {
-                add_tag(&mut aliases, &mut alias_seen, &part);
+        for part in split_tag_value(&raw) {
+            match list {
+                List::Tags => add_tag(&mut tags, &mut seen, &part),
+                List::Aliases => add_tag(&mut aliases, &mut alias_seen, &part),
+                List::None => {}
             }
         }
     }
@@ -556,12 +639,9 @@ fn parse_front_matter(block: &str) -> Option<NoteMatter> {
     })
 }
 
-fn tag_list_item(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    let rest = trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("-\t"))?;
-    Some(unquote(rest.trim()))
+fn list_item(line: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix('-')?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| unquote(rest.trim()))
 }
 
 fn add_tag(tags: &mut Vec<String>, seen: &mut HashSet<String>, value: &str) {
@@ -726,7 +806,11 @@ fn strip_atx_closing(heading: &str) -> &str {
     if end == bytes.len() || end == 0 {
         return trimmed;
     }
-    if trimmed[..end].chars().next_back().is_some_and(|ch| ch.is_whitespace()) {
+    if trimmed[..end]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_whitespace())
+    {
         return trimmed[..end].trim_end();
     }
     trimmed
@@ -957,11 +1041,15 @@ fn search_in_library(
 }
 
 fn strip_md_ext(value: &str) -> &str {
-    if value.len() >= 9 && value[value.len() - 9..].eq_ignore_ascii_case(".markdown") {
-        return &value[..value.len() - 9];
-    }
-    if value.len() >= 3 && value[value.len() - 3..].eq_ignore_ascii_case(".md") {
-        return &value[..value.len() - 3];
+    for extension in [".markdown", ".md"] {
+        // `get` is None inside a multi-byte character, as in `회의록 2026`.
+        let split = value.len().saturating_sub(extension.len());
+        if value
+            .get(split..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(extension))
+        {
+            return &value[..split];
+        }
     }
     value
 }
@@ -976,11 +1064,9 @@ fn normalize_wiki_target(value: &str) -> String {
 
 struct WikiResolution {
     index: usize,
+    /// Shown by the viewer page. Here only the shared fixtures check it.
+    #[cfg_attr(not(test), allow(dead_code))]
     ambiguous: bool,
-}
-
-fn resolve_wiki_target(files: &[LibraryFile], from_relative: &str, target: &str) -> Option<usize> {
-    resolve_wiki(files, from_relative, target).map(|found| found.index)
 }
 
 fn wiki_choice(
@@ -1025,7 +1111,11 @@ fn wiki_choice(
     })
 }
 
-fn resolve_wiki(files: &[LibraryFile], from_relative: &str, target: &str) -> Option<WikiResolution> {
+fn resolve_wiki(
+    files: &[LibraryFile],
+    from_relative: &str,
+    target: &str,
+) -> Option<WikiResolution> {
     let wanted = normalize_wiki_target(target);
     if wanted.is_empty() {
         return None;
@@ -1131,12 +1221,74 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
 fn is_local_image(target: &str) -> bool {
     let normalized = target.replace('\\', "/");
     let lower = normalized.to_lowercase();
-    [".png", ".jpg", ".jpeg", ".gif", ".webp"]
-        .iter()
-        .any(|extension| lower.ends_with(extension))
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".svg",
+    ]
+    .iter()
+    .any(|extension| lower.ends_with(extension))
 }
 
-fn wiki_links_outside_code(text: &str) -> Vec<(usize, String, String)> {
+struct NoteLink {
+    line: usize,
+    target: String,
+    /// A relative Markdown link. It is resolved from the note, not by name.
+    path: bool,
+    snippet: String,
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let digit = |at: usize| {
+                bytes
+                    .get(at)
+                    .and_then(|byte| (*byte as char).to_digit(16))
+                    .map(|digit| digit as u8)
+            };
+            let (Some(high), Some(low)) = (digit(index + 1), digit(index + 2)) else {
+                return value.to_string();
+            };
+            decoded.push(high * 16 + low);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).unwrap_or_else(|_| value.to_string())
+}
+
+/// The destination of a Markdown link, given the text right after `](`.
+fn link_destination(rest: &str) -> &str {
+    let rest = rest.trim_start_matches([' ', '\t']);
+    if let Some(inner) = rest.strip_prefix('<') {
+        return inner.find('>').map_or("", |end| &inner[..end]);
+    }
+    let mut depth = 0;
+    for (index, ch) in rest.char_indices() {
+        match ch {
+            ' ' | '\t' => return &rest[..index],
+            '(' => depth += 1,
+            ')' if depth == 0 => return &rest[..index],
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// The note path in a Markdown link, or None when the link leaves the folder.
+fn note_path(destination: &str) -> Option<String> {
+    let path = destination.split(['?', '#']).next().unwrap_or("");
+    let path = percent_decode(path).replace('\\', "/").trim().to_string();
+    let note = !path.starts_with('/') && !path.contains(':') && is_markdown(Path::new(&path));
+    note.then_some(path)
+}
+
+fn note_links(text: &str) -> Vec<NoteLink> {
     let mut links = Vec::new();
     let mut fence: Option<(char, usize)> = None;
     for (number, line) in text.lines().enumerate() {
@@ -1154,39 +1306,88 @@ fn wiki_links_outside_code(text: &str) -> Vec<(usize, String, String)> {
             }
             continue;
         }
-        if fence.is_some() {
+        if fence.is_some() || !(line.contains("[[") || line.contains("](")) {
             continue;
         }
         let masked = mask_inline_code(line);
         let bytes = masked.as_bytes();
+        let mut push = |target: String, path: bool| {
+            let trimmed = line.trim();
+            let snippet = if trimmed.chars().count() <= 160 {
+                trimmed.to_string()
+            } else {
+                let mut owned = trimmed.chars().take(157).collect::<String>();
+                owned.push('…');
+                owned
+            };
+            links.push(NoteLink {
+                line: number + 1,
+                target,
+                path,
+                snippet,
+            });
+        };
         let mut index = 0;
         while index + 1 < bytes.len() {
             if bytes[index] == b'[' && bytes[index + 1] == b'[' {
                 if let Some(end) = masked[index + 2..].find("]]") {
                     let raw = &masked[index + 2..index + 2 + end];
-                    let head = raw.split('|').next().unwrap_or(raw).trim();
-                    let file_part = head.split('#').next().unwrap_or(head).trim();
-                    if !file_part.is_empty()
-                        && !(index > 0 && bytes[index - 1] == b'!' && is_local_image(file_part))
-                    {
-                        let trimmed = line.trim();
-                        let snippet = if trimmed.chars().count() <= 160 {
-                            trimmed.to_string()
-                        } else {
-                            let mut owned = trimmed.chars().take(157).collect::<String>();
-                            owned.push('…');
-                            owned
-                        };
-                        links.push((number + 1, file_part.to_string(), snippet));
+                    let head = raw.split('|').next().unwrap_or(raw);
+                    let target = head.split('#').next().unwrap_or(head).trim();
+                    let image = index > 0 && bytes[index - 1] == b'!' && is_local_image(target);
+                    if !target.is_empty() && !image {
+                        push(target.to_string(), false);
                     }
                     index += 2 + end + 2;
                     continue;
                 }
             }
+            if bytes[index] == b']' && bytes[index + 1] == b'(' {
+                if let Some(target) = note_path(link_destination(&masked[index + 2..])) {
+                    push(target, true);
+                }
+                index += 2;
+                continue;
+            }
             index += 1;
         }
     }
     links
+}
+
+/// Joins a relative link to the folder of `from_relative`. A link that climbs
+/// out of the opened folder is None.
+fn resolve_relative(from_relative: &str, link: &str) -> Option<String> {
+    let from = from_relative.replace('\\', "/");
+    let mut stack: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
+    stack.pop();
+    for part in link.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                stack.pop()?;
+            }
+            _ if part.contains(':') => return None,
+            _ => stack.push(part),
+        }
+    }
+    Some(stack.join("/"))
+}
+
+fn resolve_note_link(files: &[LibraryFile], from_relative: &str, link: &NoteLink) -> Option<usize> {
+    if !link.path {
+        return resolve_wiki(files, from_relative, &link.target).map(|found| found.index);
+    }
+    let wanted = resolve_relative(from_relative, &link.target)?;
+    let key = wanted.to_lowercase();
+    files
+        .iter()
+        .position(|file| file.relative == wanted)
+        .or_else(|| {
+            files
+                .iter()
+                .position(|file| file.relative.to_lowercase() == key)
+        })
 }
 
 fn backlinks_for(
@@ -1219,20 +1420,16 @@ fn backlinks_for(
             let Some(text) = texts.get(index).and_then(Option::as_ref) else {
                 continue;
             };
-            for (line, target, snippet) in wiki_links_outside_code(text) {
-                let Some(resolved) = resolve_wiki_target(&listing.files, &file.relative, &target)
-                else {
-                    continue;
-                };
-                if resolved == current {
-                    hits.push(BacklinkHit {
-                        path: file.path.clone(),
-                        relative: file.relative.clone(),
-                        line,
-                        snippet,
-                    });
-                    break;
-                }
+            let link = note_links(text).into_iter().find(|link| {
+                resolve_note_link(&listing.files, &file.relative, link) == Some(current)
+            });
+            if let Some(link) = link {
+                hits.push(BacklinkHit {
+                    path: file.path.clone(),
+                    relative: file.relative.clone(),
+                    line: link.line,
+                    snippet: link.snippet,
+                });
             }
         }
         BacklinkReport { hits, hit_limit }
@@ -1259,6 +1456,8 @@ struct Document {
     name: String,
     path: String,
     text: String,
+    /// The file as it was when it was read, so a later change is noticed.
+    stamp: NoteStamp,
 }
 
 #[derive(serde::Serialize)]
@@ -1321,17 +1520,9 @@ enum Opened {
     },
 }
 
-#[tauri::command]
-fn startup_document(state: State<'_, StartupFile>) -> Result<Option<Document>, String> {
-    state
-        .0
-        .as_ref()
-        .filter(|path| path.is_file())
-        .map(|path| read_document_path(path))
-        .transpose()
-}
-
-#[tauri::command]
+// `async` commands run off the main thread, so a slow disk or a large folder
+// does not freeze the window.
+#[tauri::command(async)]
 fn startup_open(state: State<'_, StartupFile>) -> Result<Option<Opened>, String> {
     let Some(path) = state.0.as_ref().filter(|path| path.exists()) else {
         return Ok(None);
@@ -1339,13 +1530,13 @@ fn startup_open(state: State<'_, StartupFile>) -> Result<Option<Opened>, String>
     open_any(path.to_string_lossy().into_owned()).map(Some)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_document(path: String) -> Result<Document, String> {
     read_document_path(Path::new(&path))
 }
 
 /// A short prefix for link previews. The full note is read only when it is opened.
-#[tauri::command]
+#[tauri::command(async)]
 fn read_note_prefix(path: String) -> Result<String, String> {
     let path = Path::new(&path);
     if !is_markdown(path) {
@@ -1374,7 +1565,7 @@ struct NoteStamp {
 }
 
 /// Size and modification time of an open note. The viewer reloads when either changes.
-#[tauri::command]
+#[tauri::command(async)]
 fn note_stamp(path: String) -> Result<NoteStamp, String> {
     let path = Path::new(&path);
     if !is_markdown(path) {
@@ -1384,29 +1575,33 @@ fn note_stamp(path: String) -> Result<NoteStamp, String> {
     if !metadata.is_file() {
         return Err("Choose a .md or .markdown file".into());
     }
+    Ok(stamp_of(&metadata))
+}
+
+fn stamp_of(metadata: &fs::Metadata) -> NoteStamp {
     let modified_ms = metadata
         .modified()
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0);
-    Ok(NoteStamp {
+    NoteStamp {
         modified_ms,
         len: metadata.len(),
-    })
+    }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_linked_document(document_path: String, link: String) -> Result<Document, String> {
     read_document_link(Path::new(&document_path), &link)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_markdown_files(directory: String) -> Result<LibraryListing, String> {
     list_library(Path::new(&directory))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn search_library(
     directory: String,
     query: String,
@@ -1415,7 +1610,7 @@ fn search_library(
     search_in_library(Path::new(&directory), &query, &cache)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn backlinks(
     directory: String,
     document_path: String,
@@ -1424,7 +1619,7 @@ fn backlinks(
     backlinks_for(Path::new(&directory), Path::new(&document_path), &cache)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_any(path: String) -> Result<Opened, String> {
     let path = PathBuf::from(path);
     if path.is_dir() {
@@ -1437,9 +1632,26 @@ fn open_any(path: String) -> Result<Opened, String> {
     })
 }
 
-#[tauri::command]
-fn read_relative_image(document_path: String, image_path: String) -> Result<String, String> {
-    let image = resolve_image(Path::new(&document_path), &image_path)?;
+#[tauri::command(async)]
+fn read_relative_image(
+    document_path: String,
+    image_path: String,
+    library: Option<String>,
+    by_name: Option<bool>,
+) -> Result<String, String> {
+    let document = Path::new(&document_path);
+    let library = library.as_deref().map(Path::new);
+    let image = resolve_image(document, &image_path, library).or_else(|error| {
+        library
+            .filter(|root| {
+                by_name.unwrap_or(false)
+                    && root
+                        .canonicalize()
+                        .is_ok_and(|root| document.starts_with(root))
+            })
+            .and_then(|root| find_image_by_name(root, &image_path))
+            .ok_or(error)
+    })?;
     let mime = mime_for(&image).ok_or("Unsupported image type")?;
     let size = fs::metadata(&image)
         .map_err(|error| error.to_string())?
@@ -1468,7 +1680,7 @@ async fn prepare_update(app: tauri::AppHandle) -> Result<Option<String>, String>
     Ok(Some(version))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn install_update(state: State<'_, ReadyUpdate>) -> Result<(), String> {
     let mut ready = state.0.lock().map_err(|error| error.to_string())?;
     let (update, bytes) = ready.as_ref().ok_or("No update has been downloaded")?;
@@ -1491,7 +1703,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            startup_document,
             startup_open,
             read_document,
             read_note_prefix,
@@ -1544,11 +1755,22 @@ mod tests {
         fs::write(docs.join("img").join("a.png"), b"png").unwrap();
         fs::write(dir.join("secret.png"), b"no").unwrap();
 
-        let image = resolve_image(&document, "img/a.png").unwrap();
+        let image = resolve_image(&document, "img/a.png", None).unwrap();
         assert!(image.ends_with("a.png"));
-        assert!(resolve_image(&document, "../secret.png").is_err());
-        assert!(resolve_image(&document, "img/../../secret.png").is_err());
-        assert!(resolve_image(&document, "C:/Windows/win.ini").is_err());
+        assert!(resolve_image(&document, "../secret.png", None).is_err());
+        assert!(resolve_image(&document, "img/../../secret.png", None).is_err());
+        assert!(resolve_image(&document, "C:/Windows/win.ini", None).is_err());
+
+        // The folder open in the viewer widens the reach, but only around the note.
+        assert!(resolve_image(&document, "../secret.png", Some(&dir)).is_ok());
+        assert!(resolve_image(&document, "../../secret.png", Some(&dir)).is_err());
+        assert!(resolve_image(&document, "../secret.png", Some(&docs.join("img"))).is_err());
+
+        let found = find_image_by_name(&dir, "A.png").unwrap();
+        assert!(found.ends_with("docs/img/a.png"));
+        assert!(find_image_by_name(&dir, "docs/note.md").is_none());
+        assert!(find_image_by_name(&dir, "note.md").is_none());
+        assert!(find_image_by_name(&docs, "secret.png").is_none());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -1648,6 +1870,7 @@ mod tests {
         .unwrap();
         fs::write(dir.join("pointer.md"), "[[nested/Alpha]]\n").unwrap();
         fs::write(dir.join("elsewhere.md"), "[[Alpha]]\n").unwrap();
+        fs::write(dir.join("회의록 2026.md"), "[note](nested/Alpha.md#top)\n").unwrap();
         fs::write(
             dir.join("code.md"),
             "```\n[[Alpha]]\n```\n`[[Alpha]]`\nNo link here.\n",
@@ -1661,7 +1884,10 @@ mod tests {
             .iter()
             .map(|hit| hit.relative.as_str())
             .collect();
-        assert_eq!(nested_names, vec!["nested/linker.md", "pointer.md"]);
+        assert_eq!(
+            nested_names,
+            vec!["nested/linker.md", "pointer.md", "회의록 2026.md"]
+        );
         assert_eq!(from_nested.hits[0].line, 1);
         assert!(from_nested.hits[0].snippet.contains("[[Alpha"));
         assert!(from_nested
@@ -1673,10 +1899,12 @@ mod tests {
         let from_root = backlinks_for(&dir, &dir.join("Alpha.md"), &TextCache::default()).unwrap();
         assert_eq!(from_root.hits.len(), 1);
         assert_eq!(from_root.hits[0].relative, "elsewhere.md");
-        assert!(backlinks_for(&dir, &dir.join("code.md"), &TextCache::default())
-            .unwrap()
-            .hits
-            .is_empty());
+        assert!(
+            backlinks_for(&dir, &dir.join("code.md"), &TextCache::default())
+                .unwrap()
+                .hits
+                .is_empty()
+        );
 
         fs::write(
             dir.join("alias-target.md"),
@@ -1761,9 +1989,18 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    fn strings(value: &serde_json::Value) -> Vec<String> {
+        let items = value.as_array().map(Vec::as_slice).unwrap_or_default();
+        items
+            .iter()
+            .map(|item| item.as_str().unwrap().to_string())
+            .collect()
+    }
+
     #[test]
     fn note_model_matches_shared_fixtures() {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/note-model.json");
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/note-model.json");
         let text = fs::read_to_string(&path).unwrap();
         let fixtures: serde_json::Value = serde_json::from_str(&text).unwrap();
         for case in fixtures["notes"].as_array().unwrap() {
@@ -1771,24 +2008,8 @@ mod tests {
             let source = case["text"].as_str().unwrap();
             let (title, tags, aliases) = note_meta(source);
             assert_eq!(title, case["title"].as_str().unwrap(), "{name}");
-            let expected_tags: Vec<String> = case["tags"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_str().unwrap().to_string())
-                .collect();
-            assert_eq!(tags, expected_tags, "{name}");
-            let expected_aliases: Vec<String> = case
-                .get("aliases")
-                .and_then(|value| value.as_array())
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|value| value.as_str().unwrap().to_string())
-                        .collect()
-                })
-                .unwrap_or_default();
-            assert_eq!(aliases, expected_aliases, "{name}");
+            assert_eq!(tags, strings(&case["tags"]), "{name}");
+            assert_eq!(aliases, strings(&case["aliases"]), "{name}");
             let body = valid_front_matter(source)
                 .map(|(_, body)| body.to_string())
                 .unwrap_or_else(|| source.to_string());
@@ -1797,7 +2018,11 @@ mod tests {
                 .and_then(|(matter, _)| matter.title)
                 .map(|value| clean_title(&value))
                 .unwrap_or_default();
-            assert_eq!(preview_title, case["previewTitle"].as_str().unwrap(), "{name}");
+            assert_eq!(
+                preview_title,
+                case["previewTitle"].as_str().unwrap(),
+                "{name}"
+            );
         }
         for case in fixtures["wiki"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
@@ -1811,56 +2036,73 @@ mod tests {
                     relative: file["relative"].as_str().unwrap().to_string(),
                     title: String::new(),
                     tags: Vec::new(),
-                    aliases: file
-                        .get("aliases")
-                        .and_then(|value| value.as_array())
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(|item| item.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
+                    aliases: strings(&file["aliases"]),
                 })
                 .collect();
-            let resolved = resolve_wiki_target(
+            let found = resolve_wiki(
                 &files,
                 case["from"].as_str().unwrap(),
                 case["target"].as_str().unwrap(),
             );
-            match (resolved, case["resolved"].as_str()) {
-                (Some(index), Some(relative)) => assert_eq!(files[index].relative, relative, "{name}"),
-                (None, None) => {}
-                (found, expected) => panic!(
-                    "{name}: resolved {:?} expected {:?}",
-                    found.map(|index| files[index].relative.as_str()),
-                    expected
-                ),
+            let relative = found
+                .as_ref()
+                .map(|found| files[found.index].relative.as_str());
+            assert_eq!(relative, case["resolved"].as_str(), "{name}");
+            if let Some(ambiguous) = case["ambiguous"].as_bool() {
+                assert_eq!(found.unwrap().ambiguous, ambiguous, "{name}");
             }
         }
         for case in fixtures["links"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
-            let found: Vec<String> = wiki_links_outside_code(case["text"].as_str().unwrap())
+            let found: Vec<String> = note_links(case["text"].as_str().unwrap())
                 .into_iter()
-                .map(|(_, target, _)| target)
+                .map(|link| match link.path {
+                    true => format!("path:{}", link.target),
+                    false => link.target,
+                })
                 .collect();
-            let expected: Vec<String> = case["targets"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|value| value.as_str().unwrap().to_string())
-                .collect();
-            assert_eq!(found, expected, "{name}");
+            assert_eq!(found, strings(&case["targets"]), "{name}");
+        }
+        for case in fixtures["paths"].as_array().unwrap() {
+            let resolved = resolve_relative(
+                case["from"].as_str().unwrap(),
+                case["link"].as_str().unwrap(),
+            );
+            assert_eq!(resolved.as_deref(), case["resolved"].as_str(), "{case}");
         }
         let limits = &fixtures["limits"];
-        assert_eq!(MAX_LIBRARY_FILES, limits["libraryFiles"].as_u64().unwrap() as usize);
-        assert_eq!(MAX_LIBRARY_DEPTH, limits["libraryDepth"].as_u64().unwrap() as u32);
-        assert_eq!(MAX_SEARCH_HITS, limits["searchHits"].as_u64().unwrap() as usize);
-        assert_eq!(MAX_HITS_PER_FILE, limits["hitsPerFile"].as_u64().unwrap() as usize);
-        assert_eq!(MAX_BACKLINKS, limits["backlinks"].as_u64().unwrap() as usize);
-        assert_eq!(MAX_SEARCH_CHARS, limits["searchChars"].as_u64().unwrap() as usize);
-        assert_eq!(MAX_INDEX_CHARS, limits["indexChars"].as_u64().unwrap() as usize);
-        assert_eq!(MIN_INDEXED_CHARS, limits["indexFloor"].as_u64().unwrap() as usize);
+        assert_eq!(
+            MAX_LIBRARY_FILES,
+            limits["libraryFiles"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            MAX_LIBRARY_DEPTH,
+            limits["libraryDepth"].as_u64().unwrap() as u32
+        );
+        assert_eq!(
+            MAX_SEARCH_HITS,
+            limits["searchHits"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            MAX_HITS_PER_FILE,
+            limits["hitsPerFile"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            MAX_BACKLINKS,
+            limits["backlinks"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            MAX_SEARCH_CHARS,
+            limits["searchChars"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            MAX_INDEX_CHARS,
+            limits["indexChars"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            MIN_INDEXED_CHARS,
+            limits["indexFloor"].as_u64().unwrap() as usize
+        );
         for case in fixtures["index"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
             let budget = case["budget"].as_u64().unwrap() as usize;
@@ -1880,41 +2122,6 @@ mod tests {
                 assert_eq!(hit.0, item["line"].as_u64().unwrap() as usize, "{name}");
                 assert_eq!(hit.1, item["snippet"].as_str().unwrap(), "{name}");
             }
-        }
-        for case in fixtures["wiki"].as_array().unwrap() {
-            if case.get("ambiguous").is_none() {
-                continue;
-            }
-            let name = case["name"].as_str().unwrap();
-            let files: Vec<LibraryFile> = case["files"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|file| LibraryFile {
-                    name: file["name"].as_str().unwrap().to_string(),
-                    path: String::new(),
-                    relative: file["relative"].as_str().unwrap().to_string(),
-                    title: String::new(),
-                    tags: Vec::new(),
-                    aliases: file
-                        .get("aliases")
-                        .and_then(|value| value.as_array())
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(|item| item.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                })
-                .collect();
-            let found = resolve_wiki(
-                &files,
-                case["from"].as_str().unwrap(),
-                case["target"].as_str().unwrap(),
-            )
-            .unwrap();
-            assert_eq!(found.ambiguous, case["ambiguous"].as_bool().unwrap(), "{name}");
         }
     }
 
@@ -1972,7 +2179,11 @@ mod tests {
         assert!(late.hits[0].line > 80_000, "line {}", late.hits[0].line);
         assert!(!late.partial_index);
 
-        fs::write(dir.join("huge.md"), format!("findme\n{}", "z".repeat(200_001))).unwrap();
+        fs::write(
+            dir.join("huge.md"),
+            format!("findme\n{}", "z".repeat(200_001)),
+        )
+        .unwrap();
         let cut = search_in_library(&dir, "findme", &TextCache::default()).unwrap();
         assert_eq!(cut.hits.len(), 1);
         assert!(cut.partial_index);
@@ -1992,7 +2203,10 @@ mod tests {
         let reads = cache.reads.load(Ordering::Relaxed);
         assert!(reads >= 2, "both notes are read to build the index");
 
-        assert_eq!(search_in_library(&dir, "first", &cache).unwrap().hits.len(), 1);
+        assert_eq!(
+            search_in_library(&dir, "first", &cache).unwrap().hits.len(),
+            1
+        );
         assert_eq!(backlinks_for(&dir, &target, &cache).unwrap().hits.len(), 1);
         assert_eq!(cache.reads.load(Ordering::Relaxed), reads);
 
@@ -2001,8 +2215,17 @@ mod tests {
             "See [[target-note]]\nsecond token is longer\n",
         )
         .unwrap();
-        assert!(search_in_library(&dir, "first", &cache).unwrap().hits.is_empty());
-        assert_eq!(search_in_library(&dir, "second", &cache).unwrap().hits.len(), 1);
+        assert!(search_in_library(&dir, "first", &cache)
+            .unwrap()
+            .hits
+            .is_empty());
+        assert_eq!(
+            search_in_library(&dir, "second", &cache)
+                .unwrap()
+                .hits
+                .len(),
+            1
+        );
         assert!(cache.reads.load(Ordering::Relaxed) > reads);
         let _ = fs::remove_dir_all(dir);
     }

@@ -12,30 +12,61 @@ The installer is currently unsigned, so Windows SmartScreen may display a warnin
 
 ## Features
 
-- Read CommonMark-style Markdown with tables, task lists, strikethrough, GitHub alerts, code blocks, links, and images in the document folder
-- Highlight common code languages and copy a code block
-- Navigate with a heading outline that follows the section in view and keeps that heading on screen, search the rendered page or source, and move back and forward between documents
-- Read folder notes with YAML front matter, footnotes, TeX math, and `[[wiki links]]` to other files in the folder
-- See the other notes in the folder that link to the note you are reading, and the notes this page links to, labeled with their titles
-- Open `[[an alias]]` when that name is listed in a front-matter `aliases` or `alias` field, and find it from the file filter or Jump
-- Browse the file list by note title, collapse folders, and embed a local image with `![[image.png]]`
-- Embed another note, or one of its sections, with `![[note]]` or `![[note#heading]]`
-- Filter the file list with a front-matter tag, including Korean initial consonants such as `ㄱㅅ`
-- Jump to a note in the open folder by title, filename, or tag with **Jump** or Ctrl+K
-- Reload the open note when its file changes on disk, keeping the scroll position and the current search
-- Filter the file list by name. Ctrl+P jumps to that filter when a folder is open, the arrow keys move through the matching notes, and Enter searches inside the folder. The Windows app restores a file's scroll position and reopens the last folder and note
-- Adjust text size and line width, print, and cycle the theme through system, light, and dark. Focus hides the bars and the sidebar. Click a picture in the note to enlarge it, then use the arrow keys to move between pictures
-- Show `==highlighted==` words in the preview, hide `%%comments%%` there, and open a footnote beside its number
-- Switch between English and Korean, with a Korean serif face for the document body
-- Count lines, characters, and words under the note
-- Say when the file list, folder search, or backlinks stop at a limit, and when a note was only partly indexed
-- Mark a heading that is not in the linked note, and a name that matches more than one note
-- Leave Mermaid diagrams off until **Diagrams** is turned on, then draw them in a sandboxed frame
-- Open a file or a folder through the picker, drag and drop, or Windows Explorer. Recent files are remembered in the Windows app
-- Read documents offline with no account or telemetry
-- Check for a new Windows version and install a verified update in the app
+### Reading
 
-Raw HTML in Markdown is displayed as text. Remote images are not loaded. Local PNG, JPEG, GIF, and WebP images are shown when they are inside the opened document's folder. Opening a folder in the Windows app, or in a browser that supports the File System Access API, also makes those neighboring images and relative Markdown links available. The file list can be filtered by name. Ctrl+P moves to that filter when a folder is open, the arrow keys move through the matching notes, and Enter searches the text of the Markdown files in that folder. The search lists up to five matches in each note and eighty matches in all. A long note in a small folder is searched past its first 80,000 characters. The file filter and the note jumper also match Korean initial consonants, so `ㄱㅅ` finds a title such as `검색`. **Jump** or Ctrl+K opens a note in the current folder by title, filename, tag, or front-matter alias. When no folder is open, the jumper lists recent files. Holding the pointer over a note link shows that note's title and opening lines, and follows a heading in the link. When the open file changes on disk, the note reloads in place and keeps the scroll position and the current search. A `[[note]]` link opens the matching file. A heading in a wiki link or a Markdown link scrolls to that section. The sidebar lists the other notes in that folder that link back to the current note, and the notes this page links to, using the same titles as the file list. A front-matter `aliases` or `alias` field makes `[[that name]]` open the note. The file filter and the jumper match those names too. The file list groups notes by folder, and each folder can be collapsed. Each file is labeled with its `title` or first heading, and the filename stays available underneath. A `tags` or `tag` field in that front matter filters the file list. The open note shows those tags under the text, and choosing one filters the folder. `![[image.png]]` shows a PNG, JPEG, GIF, or WebP image from the note's folder. `![[note]]` embeds another note in that folder, and `![[note#heading]]` embeds one section. The outline stays on the open note. Nested embeds stay links. The Windows app opens the last folder again and returns to the last note read there. A leading YAML block is hidden in the preview; its `title` is shown when the note has no heading. TeX math written as `$...$`, `$$...$$`, `\(...\)`, or `\[...\]` is rendered in the preview. Preview search skips rendered math; the source view still shows the formula. Footnotes written as `[^id]` are collected at the end of the preview. The Windows app restores the scroll position the next time that file is opened. The theme button cycles through the system theme, light, and dark. Focus hides the bars and the sidebar until Escape. Clicking a picture in the note enlarges it, and the arrow keys move between the pictures in that note. `==highlighted==` words are marked in the preview. `%%comments%%` stay in the source and are hidden in the preview, including inside an embedded note. A footnote opens beside its number. The outline keeps the current heading in view. Choosing a single file in the browser cannot grant access to neighboring files, so images fall back to their alt text. Documents can be UTF-8, UTF-16, or Korean CP949, up to 10 MB. Local images are limited to 8 MB each. Folder view skips hidden directories and `node_modules`, `target`, and `dist`. It lists at most 500 Markdown files and stops at 8 folder levels. The file list says when either limit left notes out. Folder search stops after 80 matches and says when a note was indexed only in part. Backlinks and outgoing links stop after 40 notes and say so. A `[[note#heading]]` or embed whose heading is missing is marked, and a name that matches more than one note is marked before the closest note opens. The footer counts lines, characters, and words in the note body. **Diagrams** is off until it is turned on. A Mermaid block then renders in a sandboxed frame and cannot read the rest of the page.
+- CommonMark with tables, task lists, strikethrough, highlighted code with a copy button, `==highlighted==` words, and footnotes that open beside their number
+- GitHub alerts, and Obsidian callouts such as `> [!info] A title`
+- TeX math written as `$...$`, `$$...$$`, `\(...\)`, or `\[...\]`
+- Common HTML such as `<details>`, `<kbd>`, `<br>`, `<sub>`, and centered paragraphs. Other tags, including scripts and frames, are shown as text
+- Mermaid diagrams, once **Diagrams** is turned on. Each one is drawn in a sandboxed frame that cannot read the page
+- An outline that follows the section in view, links to headings in the form GitHub uses, and back and forward between notes
+- Search in the preview or the source. A match can run through bold text or highlighted code
+- Text size, line width, a focus view without the bars, printing, and a system, light, or dark theme
+- Pictures that enlarge when clicked, with the arrow keys to move between them
+- Line, character, and word counts under the note
+
+### Folders of notes
+
+- A file list with note titles, collapsible folders, and tags. It is refreshed when you return to the window
+- `[[wiki links]]` by file name or by a front-matter `aliases` entry, and ordinary relative Markdown links. Hold the pointer over one to preview the note
+- **Linked from** and **Links** panels for the open note
+- `![[note]]` and `![[note#heading]]` embed another note or one of its sections. `![[image.png]]` finds an image anywhere in the folder, and `![[image.png|300]]` sets its width
+- **Jump** (Ctrl+K) opens a note by title, file name, tag, or alias. Korean initial consonants work here and in the filter, so `ㄱㅅ` finds `검색`
+- Enter in the file filter searches the text of every note
+- The open note reloads when its file changes on disk, and keeps the scroll position and the search
+
+Front matter is hidden in the preview. `title`, `tags`, and `aliases` are read from it, and a `title` becomes the heading when the note has none. `%%comments%%` and HTML comments are hidden too. The source view always shows the whole file.
+
+### Privacy
+
+- No account, no telemetry, and no uploads. Documents are read on your device
+- Remote images are not loaded. Their alternative text is shown instead
+- Links open in your default browser only when you click them
+
+### Keyboard
+
+| Keys | Action |
+|---|---|
+| Ctrl+O, Ctrl+Shift+O | Open a file, open a folder |
+| Ctrl+F, Enter, Shift+Enter | Find in the document, next match, previous match |
+| Ctrl+P | Filter the file list. The arrow keys move through it, and Enter searches the notes |
+| Ctrl+K | Jump to a note |
+| Alt+Left, Alt+Right | Back, forward |
+| Esc | Close a panel or leave the focus view |
+
+### Limits
+
+| Item | Limit |
+|---|---|
+| Documents | `.md` and `.markdown`, up to 10 MB, in UTF-8, UTF-16, or Korean CP949 |
+| Images | PNG, JPEG, GIF, WebP, AVIF, BMP, and SVG inside the open folder, up to 8 MB each |
+| Folder | 500 notes, 8 levels deep. Hidden folders, `node_modules`, `target`, and `dist` are skipped |
+| Folder search | 5 matches in each note, 80 in all. Only the first 200,000 characters of a note are searched, and at least 80,000 in a large folder |
+| Linked notes | 40 in each panel |
+
+The viewer says so when one of the folder limits leaves something out.
+
+A single file opened in the browser cannot reach its neighbors, so its images appear as alternative text. Open the folder instead, in a browser that supports the File System Access API. The Windows app remembers recent files and scroll positions, and reopens the last folder.
 
 ## App updates
 
@@ -45,7 +76,7 @@ Version 0.1.0 did not include the updater. Install version 0.1.1 or later once f
 
 ## Browser version
 
-Open `docs/index.html` or visit [the web viewer](https://jwjp.github.io/markdown-viewer/). To serve it locally:
+Open `docs/index.html` or visit [the web viewer](https://jiwon.io/markdown-viewer/). After the first visit it also works offline, apart from diagrams, and the browser can install it as an app. To serve it locally:
 
 ```sh
 python -m http.server 8000 --directory docs
@@ -70,7 +101,7 @@ Run `./scripts/build-release.ps1` for a signed local build, or push a `v<version
 
 ## Development
 
-The interface lives in `docs/`. Tauri commands and installer settings live in `src-tauri/`. `npm run test:model` checks `tests/fixtures/note-model.json` against `docs/note-model.js`. The same file is checked by the Rust unit tests, so preview titles, tags, and wiki targets stay aligned. `src-tauri/windows/installer.nsi` is based on the Tauri 2.11.5 NSIS template; review it when upgrading the Tauri CLI. Open a pull request with a reproducible issue or improvement. Please write code comments and primary docs in English and update the Korean README for user-facing changes.
+The interface lives in `docs/`. Tauri commands and installer settings live in `src-tauri/`. `npm run test:smoke` and `npm run test:features` drive the page in Microsoft Edge. `npm run test:model` checks `tests/fixtures/note-model.json` against `docs/note-model.js`. The same file is checked by the Rust unit tests, so preview titles, tags, and wiki targets stay aligned. `src-tauri/windows/installer.nsi` is based on the Tauri 2.13.1 NSIS template; review it when upgrading the Tauri CLI. Open a pull request with a reproducible issue or improvement. Please write code comments and primary docs in English and update the Korean README for user-facing changes.
 
 Markdown rendering uses [markdown-it](https://github.com/markdown-it/markdown-it) and [DOMPurify](https://github.com/cure53/DOMPurify). Math rendering uses [KaTeX](https://github.com/KaTeX/KaTeX). Code highlighting uses [highlight.js](https://github.com/highlightjs/highlight.js). The reading font is [Noto Serif KR](https://fonts.google.com/noto/specimen/Noto+Serif+KR). License notices are in `docs/vendor/` and `docs/fonts/`.
 
