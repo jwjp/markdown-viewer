@@ -4,7 +4,7 @@
 // so an installed copy keeps its recent files and settings.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -22,23 +22,22 @@ writeFileSync(join(vault, '회의록 2026.md'), '# 회의\n\n[[README]]\n');
 writeFileSync(join(vault, 'docs', 'guide.md'), '# Guide\n\n![dot](../dot.svg)\n\n[home](../README.md)\n\n```mermaid\nflowchart LR\n  A --> B\n```\n');
 writeFileSync(join(vault, 'dot.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18"/></svg>');
 
-const port = await new Promise((done) => {
-  const server = createServer().listen(0, '127.0.0.1', () => {
-    const { port: free } = server.address();
-    server.close(() => done(free));
-  });
+// The debugging port is built into the test app. WebView2 ignores the environment variable
+// for it in an elevated process, which is what CI runs.
+const { app: { windows: [window] } } = JSON.parse(readFileSync('tests/desktop.conf.json', 'utf8'));
+const port = Number(/--remote-debugging-port=(\d+)/.exec(window.additionalBrowserArgs)[1]);
+await new Promise((done, fail) => {
+  const server = createServer().once('error', () => fail(new Error(`Port ${port} is in use. Is the test app still open?`)));
+  server.listen(port, '127.0.0.1', () => server.close(done));
 });
-const child = spawn(app, [vault], {
-  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
-  stdio: ['ignore', 'ignore', 'pipe']
-});
+const child = spawn(app, [vault], { stdio: ['ignore', 'ignore', 'pipe'] });
 let stderr = '';
 child.stderr.on('data', (data) => { stderr += data; });
 const exited = new Promise((done) => child.once('exit', done));
 
 async function connect() {
   const started = Date.now();
-  const deadline = started + 90000;
+  const deadline = started + 60000;
   for (;;) {
     assert.equal(child.exitCode, null, `The app closed while starting.\n${stderr}`);
     try {

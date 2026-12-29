@@ -1,5 +1,18 @@
 {
   "identifier": "io.github.jwjp.markdownviewer.test",
+  "app": {
+    "windows": [
+      {
+        "title": "Markdown Viewer",
+        "width": 1120,
+        "height": 780,
+        "minWidth": 700,
+        "minHeight": 500,
+        "dragDropEnabled": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=47391"
+      }
+    ]
+  },
   "bundle": {
     "createUpdaterArtifacts": false
   }
