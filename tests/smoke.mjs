@@ -31,7 +31,7 @@ function greet() {
 
 <script>window.hacked=true</script>`;
 
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--lang=en-US'] });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   await page.addInitScript(() => {

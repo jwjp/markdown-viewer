@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 
 const TYPES = {
-  '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json'
+  '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json'
 };
 
 // Serves docs/ on a free local port.
@@ -11,7 +11,7 @@ export async function serveDocs() {
   const root = resolve('docs');
   const server = createServer((request, response) => {
     const url = new URL(request.url || '/', 'http://127.0.0.1');
-    const file = resolve(root, decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html');
+    const file = resolve(root, decodeURIComponent(url.pathname).replace(/^\/+/, '').replace(/(^|\/)$/, '$1index.html'));
     if (!file.startsWith(root + sep)) {
       response.writeHead(403).end();
       return;

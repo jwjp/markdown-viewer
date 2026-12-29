@@ -1,4 +1,5 @@
 (function () {
+  if (window.__TAURI__) document.documentElement.dataset.app = 'desktop';
   var saved = localStorage.getItem('markdown-viewer-theme');
   var theme = saved === 'light' || saved === 'dark'
     ? saved

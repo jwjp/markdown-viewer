@@ -41,7 +41,20 @@
       footnoteBack: 'Back to reference',
       backlinks: 'Linked from', outgoing: 'Links',
       previousMatch: 'Previous match', nextMatch: 'Next match',
-      alertNote: 'Note', alertTip: 'Tip', alertImportant: 'Important', alertWarning: 'Warning', alertCaution: 'Caution'
+      alertNote: 'Note', alertTip: 'Tip', alertImportant: 'Important', alertWarning: 'Warning', alertCaution: 'Caution',
+      guideCan: 'What you can do',
+      guideCan1: 'Read GitHub-style Markdown: tables, task lists, alerts, footnotes, and highlighted code',
+      guideCan2: 'See TeX math, and Mermaid diagrams once you turn on Diagrams',
+      guideCan3: 'Open a folder of notes, such as an Obsidian vault, and follow its [[wiki links]] and backlinks',
+      guideCan4: 'Search a document or every note in the folder, and print or save as PDF',
+      guideKnow: 'Good to know',
+      guideKnow1: 'Your browser opens the file itself. Nothing is uploaded, and no account is needed.',
+      guideKnow2: 'This is a viewer, not an editor. Files are never changed.',
+      guideKnow3: 'After the first visit it also works without a connection, apart from diagrams. Install it from the browser menu to open it like an app.',
+      guideKnow4: 'Opening a folder needs Chrome, Edge, or another browser that can read folders. The Windows app does this too.',
+      guideWindows: 'Windows app',
+      guideSource: 'Source code',
+      example: 'See an example'
     },
     ko: {
       private: '파일은 내 기기에', themeLight: '밝은 테마로 전환', themeDark: '어두운 테마로 전환', themeSystem: '시스템 테마로 전환',
@@ -81,7 +94,20 @@
       footnoteBack: '본문으로 돌아가기',
       backlinks: '연결된 노트', outgoing: '연결한 노트',
       previousMatch: '이전 검색 결과', nextMatch: '다음 검색 결과',
-      alertNote: '참고', alertTip: '팁', alertImportant: '중요', alertWarning: '주의', alertCaution: '경고'
+      alertNote: '참고', alertTip: '팁', alertImportant: '중요', alertWarning: '주의', alertCaution: '경고',
+      guideCan: '할 수 있는 일',
+      guideCan1: '표, 할 일 목록, 알림 상자, 각주, 코드 강조가 있는 GitHub 방식 마크다운 읽기',
+      guideCan2: 'TeX 수식 보기. 다이어그램을 켜면 Mermaid도 표시',
+      guideCan3: 'Obsidian 보관함 같은 노트 폴더를 열고 [[위키 링크]]와 백링크 따라가기',
+      guideCan4: '문서나 폴더 전체에서 찾기, 인쇄하거나 PDF로 저장하기',
+      guideKnow: '알아 둘 점',
+      guideKnow1: '브라우저가 파일을 직접 엽니다. 파일을 서버로 올리지 않고, 가입도 필요 없습니다.',
+      guideKnow2: '보기 전용이라 파일을 고치지 않습니다.',
+      guideKnow3: '한 번 방문한 뒤에는 다이어그램을 빼고 인터넷 없이도 쓸 수 있습니다. 브라우저 메뉴에서 설치하면 앱처럼 열 수 있습니다.',
+      guideKnow4: '폴더를 열려면 Chrome이나 Edge처럼 폴더를 읽을 수 있는 브라우저가 필요합니다. Windows 앱에서도 열 수 있습니다.',
+      guideWindows: 'Windows 앱',
+      guideSource: '소스 코드',
+      example: '예시 문서 보기'
     }
   };
 })(globalThis);
