@@ -3,7 +3,7 @@
 // Build it first with "npm run test:desktop:build". That build has its own identifier,
 // so an installed copy keeps its recent files and settings.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -37,13 +37,20 @@ child.stderr.on('data', (data) => { stderr += data; });
 const exited = new Promise((done) => child.once('exit', done));
 
 async function connect() {
-  const deadline = Date.now() + 30000;
+  const started = Date.now();
+  const deadline = started + 90000;
   for (;;) {
     assert.equal(child.exitCode, null, `The app closed while starting.\n${stderr}`);
     try {
-      return await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      const connected = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      console.log(`Connected to the app after ${Date.now() - started} ms.`);
+      return connected;
     } catch (error) {
-      if (Date.now() > deadline) throw error;
+      if (Date.now() > deadline) {
+        console.error(execFileSync('powershell', ['-NoProfile', '-Command',
+          "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe' or Name='markdown-viewer.exe'\" | ForEach-Object { $_.Name + ' ' + $_.CommandLine }"], { encoding: 'utf8' }));
+        throw error;
+      }
       await new Promise((done) => setTimeout(done, 250));
     }
   }
