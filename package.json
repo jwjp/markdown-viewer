@@ -8,6 +8,8 @@
     "test:model": "node tests/note-model.mjs",
     "test:smoke": "node tests/smoke.mjs",
     "test:features": "node tests/features.mjs",
+    "test:desktop:build": "tauri build --debug --no-bundle --config tests/desktop.conf.json",
+    "test:desktop": "node tests/desktop.mjs",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build --config src-tauri/tauri.local.conf.json",

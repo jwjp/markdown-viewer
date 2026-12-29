@@ -40,6 +40,12 @@ async function reading() {
   await page.locator('#previewButton').click();
   assert.equal(await page.locator('#preview h2').first().isVisible(), true);
 
+  // Unclosed marks: each one used to read the rest of the line again, for about 40 seconds here.
+  await openText(page, `${'![[a|'.repeat(40000)}\n\n${'$a '.repeat(40000)}`);
+  // Text that is read ahead inside a bracket still counts when it is read again.
+  await openText(page, 'x[==[==a==');
+  assert.equal(await page.locator('#preview .note-highlight').textContent(), '[');
+
   // GitHub heading links, HTML anchors, and formulas in headings.
   const filler = 'line\n\n'.repeat(60);
   await openText(page, `# Links\n\n[amp](#a--b) [name](#custom)\n\n${filler}## A & B\n\n${filler}<a name="custom"></a>\n\n## Energy $E=mc^2$\n\n${filler}`);

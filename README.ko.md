@@ -101,7 +101,7 @@ NSIS 설치 파일은 `src-tauri/target/release/bundle/nsis/`에 생성됩니다
 
 ## 개발과 기여
 
-화면 코드는 `docs/`, Tauri 명령과 설치 설정은 `src-tauri/`에 있습니다. `npm run test:model`은 공통 규칙을, `npm run test:smoke`와 `npm run test:features`는 Microsoft Edge에서 화면을 검사합니다. `src-tauri/windows/installer.nsi`는 Tauri 2.13.1 NSIS 템플릿을 바탕으로 합니다. Tauri CLI를 올릴 때 함께 검토하세요. 재현 가능한 문제와 개선 사항은 Pull Request로 보내주세요. 코드 주석과 기본 문서는 영어로 작성하고 사용자 기능이 바뀌면 한국어 README도 갱신해 주세요.
+화면 코드는 `docs/`, Tauri 명령과 설치 설정은 `src-tauri/`에 있습니다. `npm run test:model`은 공통 규칙을, `npm run test:smoke`와 `npm run test:features`는 Microsoft Edge에서 화면을 검사합니다. `npm run test:desktop:build`로 만든 뒤 `npm run test:desktop`을 실행하면 실제 앱을 검사하며, 설치된 앱의 기록은 건드리지 않습니다. `src-tauri/windows/installer.nsi`는 Tauri 2.13.1 NSIS 템플릿을 바탕으로 합니다. Tauri CLI를 올릴 때 함께 검토하세요. 재현 가능한 문제와 개선 사항은 Pull Request로 보내주세요. 코드 주석과 기본 문서는 영어로 작성하고 사용자 기능이 바뀌면 한국어 README도 갱신해 주세요.
 
 마크다운 렌더링에는 [markdown-it](https://github.com/markdown-it/markdown-it)과 [DOMPurify](https://github.com/cure53/DOMPurify)를 사용합니다. 코드 강조에는 [highlight.js](https://github.com/highlightjs/highlight.js)를, 본문 글꼴에는 [Noto Serif KR](https://fonts.google.com/noto/specimen/Noto+Serif+KR)를 사용합니다. 라이선스 고지는 `docs/vendor/`와 `docs/fonts/`에 있습니다.
 

@@ -217,7 +217,9 @@
     });
     markdown.inline.ruler.before('escape', 'math_inline', (state, silent) => {
       if (state.src.startsWith('\\(', state.pos)) {
+        if (state.noParenClose) return false;
         const end = state.src.indexOf('\\)', state.pos + 2);
+        if (end === -1) state.noParenClose = true;
         if (end === -1 || end + 2 > state.posMax) return false;
         const content = state.src.slice(state.pos + 2, end);
         if (!content.trim() || content.includes('\n')) return false;
@@ -229,9 +231,12 @@
       if (state.pos > 0 && state.src.charCodeAt(state.pos - 1) === 0x5C) return false;
       const opening = state.src.charCodeAt(state.pos + 1);
       if (opening === 0x20 || opening === 0x09 || opening === 0x0A || Number.isNaN(opening)) return false;
-      for (let end = state.pos + 1; end < state.posMax; end += 1) {
+      // Nothing between these two points can close a formula, so a line of prices is read once.
+      if (state.mathOpen?.max === state.posMax && state.pos >= state.mathOpen.from && state.pos < state.mathOpen.until) return false;
+      let end = state.pos + 1;
+      for (; end < state.posMax; end += 1) {
         const code = state.src.charCodeAt(end);
-        if (code === 0x0A) return false;
+        if (code === 0x0A) break;
         if (code !== 0x24) continue;
         const before = state.src.charCodeAt(end - 1);
         if (before === 0x5C || before === 0x20 || before === 0x09 || state.src.charCodeAt(end + 1) === 0x24) continue;
@@ -241,18 +246,23 @@
         state.pos = end + 1;
         return true;
       }
+      state.mathOpen = { max: state.posMax, from: state.pos, until: end };
       return false;
     });
     markdown.inline.ruler.after('backticks', 'note_highlight', (state, silent) => {
       if (state.pos + 1 >= state.posMax) return false;
       if (state.src.charCodeAt(state.pos) !== 0x3D || state.src.charCodeAt(state.pos + 1) !== 0x3D) return false;
       if (state.pos + 2 < state.posMax && state.src.charCodeAt(state.pos + 2) === 0x3D) return false;
+      if (state.markOpen?.max === state.posMax && state.pos >= state.markOpen.from && state.pos < state.markOpen.until) return false;
       let end = state.pos + 2;
       while (end + 1 < state.posMax && state.src.charCodeAt(end) !== 0x0A) {
         if (state.src.charCodeAt(end) === 0x3D && state.src.charCodeAt(end + 1) === 0x3D && state.src.charCodeAt(end + 2) !== 0x3D) break;
         end += 1;
       }
-      if (end + 1 >= state.posMax || state.src.charCodeAt(end) !== 0x3D || state.src.charCodeAt(end + 1) !== 0x3D) return false;
+      if (end + 1 >= state.posMax || state.src.charCodeAt(end) !== 0x3D || state.src.charCodeAt(end + 1) !== 0x3D) {
+        state.markOpen = { max: state.posMax, from: state.pos, until: end };
+        return false;
+      }
       const content = state.src.slice(state.pos + 2, end);
       if (!content.trim()) return false;
       if (!silent) {
@@ -288,15 +298,27 @@
       const number = tokens[index].meta.number;
       return `<sup class="footnote-ref" id="fnref-${number}"><a href="#fn-${number}">${number}</a></sup>`;
     };
+    // Where the "]]" for a link starting at `from` is, or -1 when its line has none.
+    // The scan is remembered: a line of unclosed "[[" would otherwise be read again for each one.
+    function wikiEnd(state, from) {
+      const max = state.posMax;
+      let seen = state.wikiScan;
+      if (!seen || seen.max !== max || from < seen.from || from > seen.stop) {
+        let stop = from;
+        while (stop < max && state.src.charCodeAt(stop) !== 0x0A && state.src.charCodeAt(stop) !== 0x0D) {
+          if (state.src.charCodeAt(stop) === 0x5D && stop + 1 < max && state.src.charCodeAt(stop + 1) === 0x5D) break;
+          stop += 1;
+        }
+        seen = { max, from, stop, closed: stop < max && state.src.charCodeAt(stop) === 0x5D };
+        state.wikiScan = seen;
+      }
+      return seen.closed ? seen.stop : -1;
+    }
     markdown.inline.ruler.before('link', 'wiki_link', (state, silent) => {
       const max = state.posMax;
       if (state.pos + 1 >= max || state.src.charCodeAt(state.pos) !== 0x5B || state.src.charCodeAt(state.pos + 1) !== 0x5B) return false;
-      let end = state.pos + 2;
-      while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
-        if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
-        end += 1;
-      }
-      if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
+      const end = wikiEnd(state, state.pos + 2);
+      if (end === -1) return false;
       const raw = state.src.slice(state.pos + 2, end);
       const pipe = raw.indexOf('|');
       const target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
@@ -314,12 +336,8 @@
       const max = state.posMax;
       if (state.src.charCodeAt(state.pos) !== 0x21) return false;
       if (state.pos + 2 >= max || state.src.charCodeAt(state.pos + 1) !== 0x5B || state.src.charCodeAt(state.pos + 2) !== 0x5B) return false;
-      let end = state.pos + 3;
-      while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
-        if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
-        end += 1;
-      }
-      if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
+      const end = wikiEnd(state, state.pos + 3);
+      if (end === -1) return false;
       const raw = state.src.slice(state.pos + 3, end);
       const pipe = raw.indexOf('|');
       let target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
@@ -348,12 +366,8 @@
       const max = state.posMax;
       if (state.src.charCodeAt(state.pos) !== 0x21) return false;
       if (state.pos + 2 >= max || state.src.charCodeAt(state.pos + 1) !== 0x5B || state.src.charCodeAt(state.pos + 2) !== 0x5B) return false;
-      let end = state.pos + 3;
-      while (end < max && state.src.charCodeAt(end) !== 0x0A && state.src.charCodeAt(end) !== 0x0D) {
-        if (state.src.charCodeAt(end) === 0x5D && end + 1 < max && state.src.charCodeAt(end + 1) === 0x5D) break;
-        end += 1;
-      }
-      if (end + 1 >= max || state.src.charCodeAt(end) !== 0x5D || state.src.charCodeAt(end + 1) !== 0x5D) return false;
+      const end = wikiEnd(state, state.pos + 3);
+      if (end === -1) return false;
       const raw = state.src.slice(state.pos + 3, end);
       const pipe = raw.indexOf('|');
       const target = (pipe === -1 ? raw : raw.slice(0, pipe)).trim();
