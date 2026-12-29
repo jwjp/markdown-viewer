@@ -1,0 +1,12 @@
+{
+  "name": "Markdown Viewer",
+  "short_name": "Markdown",
+  "description": "A private, read-only Markdown viewer.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f6f8",
+  "theme_color": "#f5f6f8",
+  "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "file_handlers": [{ "action": "./", "accept": { "text/markdown": [".md", ".markdown"] } }]
+}

@@ -104,6 +104,45 @@
       "tags": ["work"],
       "aliases": ["검색", "Search note"],
       "body": "# Indexed\n"
+    },
+    {
+      "name": "comments, nested values, and other lists are skipped",
+      "text": "---\n# settings\ntitle: Post\ncategories:\n  - x\n- y\nauthor:\n  name: me\ndescription: >\n  long: text\n  - not a tag\ntags:\n- work\n---\nBody\n",
+      "title": "Post",
+      "previewTitle": "Post",
+      "tags": [
+        "work"
+      ],
+      "body": "Body\n"
+    },
+    {
+      "name": "keys may have spaces and other scripts",
+      "text": "---\n작성일: 2026-12-29\nDue date: soon\ntags: [work]\n---\n# Plan\n",
+      "title": "Plan",
+      "previewTitle": "",
+      "tags": [
+        "work"
+      ],
+      "body": "# Plan\n"
+    },
+    {
+      "name": "a bracketed list may span lines",
+      "text": "---\ntags: [\n  work,\n  \"home, office\"\n]\ntitle: >\n  folded\n---\n# Real\n",
+      "title": "Real",
+      "previewTitle": "",
+      "tags": [
+        "work",
+        "home, office"
+      ],
+      "body": "# Real\n"
+    },
+    {
+      "name": "an unfinished list is not front matter",
+      "text": "---\ntags: [work\n---\n# Kept\n",
+      "title": "Kept",
+      "previewTitle": "",
+      "tags": [],
+      "body": "---\ntags: [work\n---\n# Kept\n"
     }
   ],
   "wiki": [
@@ -203,6 +242,16 @@
       "target": "shared",
       "resolved": "a.md",
       "ambiguous": true
+    },
+    {
+      "name": "names that mix Korean and ASCII",
+      "files": [
+        { "name": "회의록 2026.md", "relative": "회의록 2026.md" },
+        { "name": "가 b.markdown", "relative": "노트/가 b.markdown" }
+      ],
+      "from": "README.md",
+      "target": "가 b",
+      "resolved": "노트/가 b.markdown"
     }
   ],
   "links": [
@@ -215,7 +264,17 @@
       "name": "an image embed is not a note link",
       "text": "![[photo.png|Diagram]]\nSee ![[Alpha]] and [[Beta]]\n![[shots/photo.JPEG#crop]]\n[[photo.png]]\n",
       "targets": ["Alpha", "Beta", "photo.png"]
+    },
+    {
+      "name": "relative Markdown links are paths",
+      "text": "[a](sub/a.md) [b](<my note.md#top> \"t\") [c](%EA%B0%80.md?x) [[W]] [d](x(1).md)\n[web](https://e.com/a.md) [abs](/a.md) [pdf](a.pdf) `[no](no.md)` [open](a.md\n",
+      "targets": ["path:sub/a.md", "path:my note.md", "path:가.md", "W", "path:x(1).md"]
     }
+  ],
+  "paths": [
+    { "from": "guide/a.md", "link": "../b.md", "resolved": "b.md" },
+    { "from": "guide/a.md", "link": "./sub/b.md", "resolved": "guide/sub/b.md" },
+    { "from": "a.md", "link": "../b.md", "resolved": null }
   ],
   "limits": {
     "libraryFiles": 500,

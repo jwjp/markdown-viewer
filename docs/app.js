@@ -1,7 +1,11 @@
 (() => {
   'use strict';
 
-  const $ = (id) => document.getElementById(id);
+  // Looked up once, before any note is shown. A heading such as "Source" gets the
+  // id `source`, and a later lookup would find the heading instead of the pane.
+  const elements = new Map([...document.querySelectorAll('[id]')].map((element) => [element.id, element]));
+  const $ = (id) => elements.get(id) || null;
+  const inPreview = (id) => (id ? $('preview').querySelector(`#${CSS.escape(id)}`) : null);
   const desktop = Boolean(window.__TAURI__?.core?.invoke);
   const invoke = window.__TAURI__?.core?.invoke;
   const FONT_SIZES = [15, 16, 17, 18, 20, 22];
@@ -9,6 +13,8 @@
   const ALERT_KEYS = {
     note: 'alertNote', tip: 'alertTip', important: 'alertImportant', warning: 'alertWarning', caution: 'alertCaution'
   };
+  const TEXT_BLOCKS = 'p,li,h1,h2,h3,h4,h5,h6,td,th,pre,blockquote,summary,dt,dd,figcaption,caption,div,aside,section';
+  const MAX_MATCHES = 2000;
   const KNOWN_ERRORS = new Map([
     ['Choose a .md or .markdown file', 'invalid'],
     ['The document exceeds the 10 MB limit', 'large'],
@@ -48,6 +54,7 @@
   let libraryDepthLimit = false;
   let backlinkReport = { hits: [], hitLimit: false };
   let webRoot = null;
+  let libraryImages = new Map();
   let objectUrls = [];
   let spyPaused = false;
   let spyTimer = 0;
@@ -72,7 +79,11 @@
   let watchKey = '';
   let watchStamp = '';
   let keepSearchScroll = false;
-  const noteMeta = (text) => NoteModel.noteMeta(text);
+  let openToken = 0;
+  let libraryRefreshed = 0;
+  let quickReturn = null;
+  const { noteMeta, slugify, safeDecode, resolveRelative } = NoteModel;
+  const slashes = (path) => String(path || '').replace(/\\/g, '/');
 
   let diagramSources = [];
   let diagramsOn = localStorage.getItem('markdown-viewer-mermaid') === 'on';
@@ -116,7 +127,7 @@
     const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     try {
       if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
-        return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(3));
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(3)).replace(/^\uFEFF/, '');
       }
       if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
         return new TextDecoder('utf-16le', { fatal: true }).decode(bytes.subarray(2));
@@ -190,6 +201,7 @@
     const color = document.querySelector('meta[name="theme-color"]');
     if (color) color.content = resolved === 'dark' ? '#141c28' : '#f5f6f8';
     refreshThemeButton();
+    for (const frame of $('preview').querySelectorAll('iframe.mermaid-frame')) postDiagram(frame);
   }
 
   let focusMode = false;
@@ -261,8 +273,8 @@
 
   function showFootnote(anchor) {
     const id = (anchor.getAttribute('href') || '').slice(1);
-    const item = id ? document.getElementById(id) : null;
-    if (!item || !$('preview').contains(item)) return;
+    const item = inPreview(id);
+    if (!item) return;
     if (!$('footnotePop').hidden && $('footnotePop').dataset.for === id) {
       hideFootnote();
       return;
@@ -399,13 +411,6 @@
     footer.append(list);
   }
 
-  function slugify(value) {
-    const slug = value.trim().toLocaleLowerCase()
-      .replace(/[^\p{L}\p{N}\s-]/gu, '')
-      .replace(/\s+/g, '-');
-    return slug || 'section';
-  }
-
   function pauseSpy() {
     spyPaused = true;
     clearTimeout(spyTimer);
@@ -414,6 +419,15 @@
 
   function outlineHeadings() {
     return [...$('preview').querySelectorAll('h1,h2,h3,h4,h5,h6')].filter((heading) => !heading.closest('.note-embed'));
+  }
+
+  // KaTeX repeats a formula as MathML, TeX, and layout. Keep the TeX only.
+  function headingText(heading) {
+    if (!heading.querySelector('.katex, .footnote-ref')) return heading.textContent.trim();
+    const copy = heading.cloneNode(true);
+    for (const math of copy.querySelectorAll('.katex')) math.replaceWith(math.querySelector('annotation')?.textContent || '');
+    for (const note of copy.querySelectorAll('.footnote-ref')) note.remove();
+    return copy.textContent.trim();
   }
 
   function updateScrollSpy() {
@@ -446,7 +460,7 @@
     list.replaceChildren();
     $('outlinePanel').scrollTop = 0;
     const headings = outlineHeadings();
-    const seen = new Map();
+    const seen = new Set();
     if (!headings.length) {
       const empty = document.createElement('span');
       empty.className = 'outline-empty';
@@ -455,15 +469,17 @@
       return;
     }
     for (const heading of headings) {
-      const base = slugify(heading.textContent);
-      const count = seen.get(base) || 0;
-      seen.set(base, count + 1);
-      heading.id = count === 0 ? base : `${base}-${count}`;
+      const text = headingText(heading);
+      const base = slugify(text);
+      let id = base;
+      for (let count = 1; seen.has(id); count += 1) id = `${base}-${count}`;
+      seen.add(id);
+      heading.id = id;
       const link = document.createElement('a');
       link.href = `#${heading.id}`;
       link.className = `level-${heading.tagName.substring(1)}`;
-      link.textContent = heading.textContent;
-      link.title = heading.textContent;
+      link.textContent = text;
+      link.title = text;
       link.addEventListener('click', (event) => {
         event.preventDefault();
         pauseSpy();
@@ -496,20 +512,20 @@
       if (version !== renderVersion) return;
       const source = image.dataset.localSrc;
       const embedded = image.dataset.localDoc || '';
+      const byName = image.dataset.byName === 'true';
       try {
         if (desktop) {
           const documentPath = embedded || documentData?.path;
           if (!documentPath) throw new Error('unavailable');
           image.src = await invoke('read_relative_image', {
             documentPath,
-            imagePath: decodeURIComponent(source.split(/[?#]/)[0])
+            imagePath: safeDecode(source.split(/[?#]/)[0]),
+            library: libraryRoot,
+            byName
           });
         } else {
-          const dir = embedded
-            ? libraryFiles.find((file) => String(file.relative || '').replace(/\\/g, '/') === embedded.replace(/\\/g, '/'))?.parent
-            : documentData?.webDir;
-          if (!dir) throw new Error('unavailable');
-          const file = await readWebImage(dir, source);
+          const file = await readWebImage(embedded || documentData?.webRelative, source, byName);
+          if (version !== renderVersion) return;
           const url = URL.createObjectURL(file);
           objectUrls.push(url);
           image.src = url;
@@ -520,28 +536,29 @@
     }
   }
 
+  function isOpenNote(file) {
+    if (!documentData) return false;
+    if (file.path) return documentData.path === file.path;
+    return Boolean(file.relative && documentData.webRelative) && slashes(file.relative) === slashes(documentData.webRelative);
+  }
+
   async function textForEmbed(file) {
-    if (documentData && ((file.path && documentData.path === file.path) || (file.relative && documentData.webRelative && String(file.relative).replace(/\\/g, '/') === String(documentData.webRelative).replace(/\\/g, '/')))) {
-      return documentData.text || '';
-    }
-    if (file.handle) {
-      const blob = await file.handle.getFile();
-      validateName(blob.name, blob.size);
-      return decodeBytes(await blob.arrayBuffer()).replace(/^\uFEFF/, '');
-    }
-    if (desktop && file.path) {
-      const data = await invoke('read_document', { path: file.path });
-      return data?.text || '';
-    }
+    if (isOpenNote(file)) return documentData.text || '';
+    if (file.handle) return (await readWebNote(file.handle)).text;
+    if (desktop && file.path) return (await invoke('read_document', { path: file.path }))?.text || '';
     return '';
+  }
+
+  // `note#heading` in a wiki link, without its label.
+  function splitTarget(raw) {
+    const hashAt = raw.indexOf('#');
+    if (hashAt === -1) return { note: raw.trim(), heading: '' };
+    return { note: raw.slice(0, hashAt).trim(), heading: safeDecode(raw.slice(hashAt + 1).trim()) };
   }
 
   async function fillEmbed(embed, version) {
     const raw = embed.dataset.embed || '';
-    const hashAt = raw.indexOf('#');
-    const filePart = (hashAt === -1 ? raw : raw.slice(0, hashAt)).trim();
-    let heading = hashAt === -1 ? '' : raw.slice(hashAt + 1).trim();
-    try { heading = decodeURIComponent(heading); } catch { /* Keep the raw fragment. */ }
+    const { note: filePart, heading } = splitTarget(raw);
     const file = filePart && libraryFiles.length ? findLibraryFile(filePart) : null;
     const markMissing = () => {
       embed.classList.add('missing');
@@ -585,7 +602,7 @@
       note.textContent = t('embedTruncated');
       body.append(note);
     }
-    const docAttr = file.path || String(file.relative || '').replace(/\\/g, '/');
+    const docAttr = file.path || slashes(file.relative);
     if (docAttr) {
       for (const image of body.querySelectorAll('img[data-local-src]')) image.dataset.localDoc = docAttr;
     }
@@ -615,14 +632,22 @@
     }
   }
 
-  async function readWebImage(dirHandle, source) {
-    const parts = decodeURIComponent(source.split(/[?#]/)[0]).split(/[\\/]/).filter(Boolean);
-    if (!parts.length || parts.some((part) => part === '.' || part === '..')) throw new Error('outside');
-    let dir = dirHandle;
-    for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
-    const file = await (await dir.getFileHandle(parts.at(-1))).getFile();
+  async function readWebImage(noteRelative, source, byName) {
+    const root = documentData?.webRoot;
+    if (!root || !noteRelative) throw new Error('unavailable');
+    const path = safeDecode(source.split(/[?#]/)[0]);
+    const relative = resolveRelative(noteRelative, path);
+    if (!relative) throw new Error('outside');
+    let file;
+    try {
+      file = await (await resolveWebFile(root, relative)).fileHandle.getFile();
+    } catch (error) {
+      const named = byName ? libraryImages.get(path.toLocaleLowerCase()) : null;
+      if (!named) throw error;
+      file = await named.getFile();
+    }
     if (file.size > 8 * 1024 * 1024) throw new Error('large');
-    if (!/\.(png|jpe?g|gif|webp)$/i.test(file.name)) throw new Error('type');
+    if (!NoteModel.isImageFile(file.name)) throw new Error('type');
     return file;
   }
 
@@ -867,6 +892,28 @@
     updateHistoryButtons();
     rememberRecent(data);
     markCurrentFile();
+    focusReader();
+  }
+
+  // Lets Page Down and the arrow keys scroll a note right after it opens.
+  // Focus that is already in the sidebar or a field stays there.
+  function focusReader() {
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest('[hidden]')) $('documentScroller').focus({ preventScroll: true });
+  }
+
+  function showHistoryEntry() {
+    const entry = history[historyIndex];
+    openToken += 1;
+    renderDocument(entry.data);
+    requestAnimationFrame(() => {
+      $('documentScroller').scrollTop = entry.scroll || 0;
+      suspendScrollSave = false;
+      updateScrollSpy();
+    });
+    updateHistoryButtons();
+    markCurrentFile();
+    focusReader();
   }
 
   function goHistory(delta) {
@@ -877,15 +924,7 @@
       if (history[historyIndex].data?.path) rememberScroll(history[historyIndex].data.path, currentScroll());
     }
     historyIndex = next;
-    const entry = history[historyIndex];
-    renderDocument(entry.data);
-    requestAnimationFrame(() => {
-      $('documentScroller').scrollTop = entry.scroll || 0;
-      suspendScrollSave = false;
-      updateScrollSpy();
-    });
-    updateHistoryButtons();
-    markCurrentFile();
+    showHistoryEntry();
   }
 
   function updateHistoryButtons() {
@@ -894,6 +933,7 @@
   }
 
   function showWelcome() {
+    openToken += 1;
     setFocus(false);
     closeLightbox();
     hideFootnote();
@@ -909,18 +949,15 @@
   }
 
   function noteWatchKey(data) {
-    if (!data) return '';
-    if (data.path) return `path:${data.path}`;
-    const relative = String(data.webRelative || '').replace(/\\/g, '/');
-    if (!relative) return '';
-    const listed = libraryFiles.some((file) => file.handle && String(file.relative || '').replace(/\\/g, '/') === relative);
-    return listed ? `web:${relative}` : '';
+    if (data?.path) return `path:${data.path}`;
+    const file = watchedLibraryFile(data);
+    return file ? `web:${slashes(file.relative)}` : '';
   }
 
   function watchedLibraryFile(data) {
-    const relative = String(data?.webRelative || '').replace(/\\/g, '/');
+    const relative = slashes(data?.webRelative);
     if (!relative) return null;
-    return libraryFiles.find((file) => file.handle && String(file.relative || '').replace(/\\/g, '/') === relative) || null;
+    return libraryFiles.find((file) => file.handle && slashes(file.relative) === relative) || null;
   }
 
   function stopWatching() {
@@ -931,12 +968,12 @@
     watchStamp = '';
   }
 
-  function scheduleWatch() {
+  function scheduleWatch(delay = 1200) {
     window.clearTimeout(watchTimer);
     watchTimer = 0;
     if (!watchKey || document.hidden) return;
     const token = watchToken;
-    watchTimer = window.setTimeout(() => { void checkOpenNote(token); }, 1200);
+    watchTimer = window.setTimeout(() => { void checkOpenNote(token); }, delay);
   }
 
   function armWatch(data) {
@@ -945,12 +982,29 @@
       stopWatching();
       return;
     }
-    if (key !== watchKey) {
+    const opened = key !== watchKey;
+    if (opened) {
       watchKey = key;
-      watchStamp = '';
       watchToken += 1;
     }
-    scheduleWatch();
+    // The stamp from when the text was read. A note shown again from the history
+    // may have changed since then, so it is compared soon after it opens.
+    watchStamp = data.stamp ? stampLabel(data.stamp) : (opened ? '' : watchStamp);
+    scheduleWatch(opened ? 150 : undefined);
+  }
+
+  function blobStamp(blob) {
+    return { modified_ms: blob.lastModified, len: blob.size };
+  }
+
+  async function readWebNote(handle) {
+    const blob = await handle.getFile();
+    validateName(blob.name, blob.size);
+    return { name: blob.name, path: null, text: decodeBytes(await blob.arrayBuffer()), stamp: blobStamp(blob) };
+  }
+
+  async function readLibraryNote(file) {
+    return { ...(await readWebNote(file.handle)), webRoot, webRelative: file.relative };
   }
 
   function stampLabel(stamp) {
@@ -960,25 +1014,13 @@
   async function currentStamp(data) {
     if (desktop && data.path) return invoke('note_stamp', { path: data.path });
     const file = watchedLibraryFile(data);
-    if (!file) return null;
-    const blob = await file.handle.getFile();
-    return { modified_ms: blob.lastModified, len: blob.size };
+    return file ? blobStamp(await file.handle.getFile()) : null;
   }
 
   async function rereadOpenNote(data) {
     if (desktop && data.path) return invoke('read_document', { path: data.path });
     const file = watchedLibraryFile(data);
-    if (!file) return null;
-    const blob = await file.handle.getFile();
-    validateName(blob.name, blob.size);
-    return {
-      name: blob.name,
-      path: null,
-      text: decodeBytes(await blob.arrayBuffer()).replace(/^\uFEFF/, ''),
-      webDir: file.parent,
-      webRoot,
-      webRelative: file.relative
-    };
+    return file ? readLibraryNote(file) : null;
   }
 
   async function checkOpenNote(token) {
@@ -996,6 +1038,7 @@
         const next = await rereadOpenNote(data);
         if (token !== watchToken || !sameDocument(documentData, data) || !next) return;
         watchStamp = label;
+        data.stamp = next.stamp || stamp;
         if (next.text !== data.text) {
           showDocument(next, { scroll, preserveSearch: true });
           return;
@@ -1312,8 +1355,44 @@
     libraryTruncated = Boolean(listing?.truncated) || libraryFileLimit || libraryDepthLimit;
     libraryFiles = listing?.files || [];
     webRoot = listing?.webRoot || null;
+    libraryImages = listing?.images || new Map();
+    libraryRefreshed = Date.now();
     if (desktop && libraryRoot && !listing?.webRoot) localStorage.setItem('markdown-viewer-folder', libraryRoot);
     renderLibrary();
+    refreshBacklinks();
+    renderOutgoing();
+  }
+
+  function libraryKey(files) {
+    return JSON.stringify(files.map((file) => [file.relative, file.title || '', file.tags || [], file.aliases || []]));
+  }
+
+  // Picks up notes that were added, renamed, or deleted while the viewer was in
+  // the background. The filter, the collapsed folders, and the open note stay.
+  async function refreshLibrary() {
+    const root = webRoot || libraryRoot;
+    if (!root || document.hidden || Date.now() - libraryRefreshed < 2000) return;
+    libraryRefreshed = Date.now();
+    let listing;
+    try {
+      listing = webRoot ? await listWebDirectory(webRoot) : await invoke('list_markdown_files', { directory: libraryRoot });
+    } catch (error) {
+      console.error('Could not refresh the folder:', error);
+      return;
+    }
+    if (root !== (webRoot || libraryRoot) || !listing?.files) return;
+    if (listing.images) libraryImages = listing.images;
+    if (libraryKey(listing.files) === libraryKey(libraryFiles)) return;
+    const known = new Map(libraryFiles.map((file) => [file.relative, file]));
+    libraryFiles = listing.files.map((file) => Object.assign(known.get(file.relative) || {}, file));
+    libraryFileLimit = Boolean(listing.file_limit ?? listing.fileLimit);
+    libraryDepthLimit = Boolean(listing.depth_limit ?? listing.depthLimit);
+    libraryTruncated = Boolean(listing.truncated) || libraryFileLimit || libraryDepthLimit;
+    renderLibrary();
+    if (!documentData) return;
+    syncOpenTitle(documentData);
+    markWikiLinks();
+    updateFooter();
     refreshBacklinks();
     renderOutgoing();
   }
@@ -1353,9 +1432,8 @@
     return '';
   }
 
-  function findLibraryFile(target, fromRelative) {
-    const origin = fromRelative === undefined ? currentLibraryRelative() : String(fromRelative || '');
-    return NoteModel.findLibraryFile(libraryFiles, target, origin);
+  function findLibraryFile(target) {
+    return NoteModel.findLibraryFile(libraryFiles, target, currentLibraryRelative());
   }
 
   function reportFrom(result) {
@@ -1378,8 +1456,8 @@
       if (file.relative.replace(/\\/g, '/') === currentRelative) continue;
       const text = await libraryFileText(file);
       if (!text) continue;
-      for (const match of NoteModel.wikiFileTargets(text)) {
-        const resolved = findLibraryFile(match.target, file.relative);
+      for (const match of NoteModel.noteLinks(text)) {
+        const resolved = NoteModel.matchNoteLink(libraryFiles, match, file.relative).file;
         if (!resolved || resolved.relative.replace(/\\/g, '/') !== currentRelative) continue;
         hits.push({ path: file.path || '', relative: file.relative, line: match.line, snippet: match.snippet, file });
         break;
@@ -1456,13 +1534,15 @@
     const seen = new Set();
     const items = [];
     let linkLimit = false;
-    for (const match of NoteModel.wikiFileTargets(documentData.text || '')) {
+    const from = currentLibraryRelative();
+    for (const match of NoteModel.noteLinks(documentData.text || '')) {
       if (items.length >= NoteModel.limits.backlinks) {
         linkLimit = true;
         break;
       }
-      const found = NoteModel.matchLibraryFile(libraryFiles, match.target, currentLibraryRelative());
+      const found = NoteModel.matchNoteLink(libraryFiles, match, from);
       const file = found.file;
+      if (file && slashes(file.relative) === from) continue;
       const key = file ? (file.relative || file.path || file.name) : `missing:${match.target.toLocaleLowerCase()}`;
       if (!key || seen.has(key)) continue;
       seen.add(key);
@@ -1537,10 +1617,7 @@
       for (const link of links) {
         if (version !== renderVersion || !link.isConnected) return;
         const raw = link.dataset.wiki || '';
-        const hashAt = raw.indexOf('#');
-        const filePart = (hashAt === -1 ? raw : raw.slice(0, hashAt)).trim();
-        let heading = hashAt === -1 ? '' : raw.slice(hashAt + 1).trim();
-        try { heading = decodeURIComponent(heading); } catch { /* Keep the raw fragment. */ }
+        const { note: filePart, heading } = splitTarget(raw);
         link.classList.remove('wiki-missing', 'wiki-ambiguous', 'wiki-missing-heading');
         if (!filePart) continue;
         const found = NoteModel.matchLibraryFile(libraryFiles, filePart, currentLibraryRelative());
@@ -1572,44 +1649,40 @@
   }
 
   function scrollToHash(slug) {
-    let decoded = slug;
-    try { decoded = decodeURIComponent(slug); } catch { /* Keep the raw fragment. */ }
+    const wanted = safeDecode(slug);
+    if (!wanted) return false;
     const headings = outlineHeadings();
-    let heading = document.getElementById(decoded);
-    if (heading?.closest('.note-embed')) heading = null;
-    heading = heading || headings.find((item) => item.id === decoded || slugify(item.textContent) === decoded || slugify(item.textContent) === slugify(decoded));
-    if (!heading) return false;
+    const anchors = [...$('preview').querySelectorAll('[data-anchor]')];
+    const loose = NoteModel.looseSlug(wanted);
+    const target = headings.find((item) => item.id === wanted)
+      || anchors.find((item) => item.dataset.anchor === wanted)
+      || headings.find((item) => headingText(item) === wanted)
+      || headings.find((item) => NoteModel.looseSlug(headingText(item)) === loose);
+    if (!target) return false;
+    for (let fold = target.closest('details:not([open])'); fold; fold = fold.parentElement.closest('details:not([open])')) fold.open = true;
     pauseSpy();
-    heading.scrollIntoView({ behavior: 'auto', block: 'start' });
+    target.scrollIntoView({ behavior: 'auto', block: 'start' });
     return true;
   }
 
   async function openLinked(link) {
+    const token = ++openToken;
+    let data;
     if (desktop && documentData?.path) {
-      const data = await invoke('read_linked_document', { documentPath: documentData.path, link });
-      showDocument(data);
-      return;
+      data = await invoke('read_linked_document', { documentPath: documentData.path, link });
+    } else {
+      if (!documentData?.webRoot || !documentData.webRelative) throw new Error(t('missingNote'));
+      const relative = resolveRelative(documentData.webRelative, link);
+      if (!relative || !/\.(md|markdown)$/i.test(relative)) throw new Error(t('missingNote'));
+      const root = documentData.webRoot;
+      const { fileHandle } = await resolveWebFile(root, relative);
+      data = { ...(await readWebNote(fileHandle)), webRoot: root, webRelative: relative };
     }
-    if (!documentData?.webRoot || !documentData.webRelative) throw new Error(t('missingNote'));
-    const relative = resolveRelative(documentData.webRelative, link);
-    if (!relative || !/\.(md|markdown)$/i.test(relative)) throw new Error(t('missingNote'));
-    const resolved = await resolveWebFile(documentData.webRoot, relative);
-    const blob = await resolved.fileHandle.getFile();
-    validateName(blob.name, blob.size);
-    showDocument({
-      name: blob.name,
-      path: null,
-      text: decodeBytes(await blob.arrayBuffer()).replace(/^\uFEFF/, ''),
-      webDir: resolved.dir,
-      webRoot: documentData.webRoot,
-      webRelative: relative
-    });
+    if (token === openToken) showDocument(data);
   }
 
   async function openWiki(target) {
-    const hashAt = target.indexOf('#');
-    const filePart = (hashAt === -1 ? target : target.slice(0, hashAt)).trim();
-    const hash = hashAt === -1 ? '' : target.slice(hashAt + 1).trim();
+    const { note: filePart, heading: hash } = splitTarget(target);
     if (!filePart) {
       if (hash) requestAnimationFrame(() => scrollToHash(hash));
       return;
@@ -1626,7 +1699,7 @@
     for (const candidate of candidates) {
       try {
         pendingHash = hash;
-        await openLinked(candidate.replace(/\\/g, '/'));
+        await openLinked(slashes(candidate));
         return;
       } catch (error) {
         pendingHash = '';
@@ -1768,6 +1841,7 @@
 
   function openQuickSwitch() {
     hidePeek();
+    quickReturn = document.activeElement;
     $('quickSwitch').hidden = false;
     $('quickSwitchInput').value = '';
     quickIndex = 0;
@@ -1780,6 +1854,9 @@
     $('quickSwitchInput').value = '';
     quickItems = [];
     quickIndex = 0;
+    if (quickReturn?.isConnected && quickReturn !== document.body) quickReturn.focus({ preventScroll: true });
+    else $('quickSwitchInput').blur();
+    quickReturn = null;
   }
 
   async function chooseQuick(index) {
@@ -1802,30 +1879,21 @@
   function linkPeek(anchor) {
     if (!anchor || anchor.classList.contains('wiki-missing')) return null;
     if ('wiki' in anchor.dataset) {
-      const raw = anchor.dataset.wiki || '';
-      const hashAt = raw.indexOf('#');
-      const filePart = (hashAt === -1 ? raw : raw.slice(0, hashAt)).trim();
-      const hash = hashAt === -1 ? '' : raw.slice(hashAt + 1).trim();
-      const file = filePart ? findLibraryFile(filePart) : currentLibraryFile();
-      return file ? { file, hash } : null;
+      const { note, heading } = splitTarget(anchor.dataset.wiki || '');
+      const file = note ? findLibraryFile(note) : currentLibraryFile();
+      return file ? { file, hash: heading } : null;
     }
     const local = anchor.dataset.localHref;
     if (!local) return null;
-    const path = decodeURIComponent(local.split(/[?#]/)[0]);
-    if (!/\.(md|markdown)$/i.test(path)) return null;
-    let hash = '';
-    const hashAt = local.indexOf('#');
-    if (hashAt !== -1) {
-      try { hash = decodeURIComponent(local.slice(hashAt + 1)); } catch { hash = local.slice(hashAt + 1); }
-    }
-    const file = findLibraryFile(path);
-    return file ? { file, hash } : null;
+    const { note, heading } = splitTarget(local);
+    const link = { target: safeDecode(note.split('?')[0]), path: true };
+    if (!/\.(md|markdown)$/i.test(link.target)) return null;
+    const { file } = NoteModel.matchNoteLink(libraryFiles, link, currentLibraryRelative());
+    return file ? { file, hash: heading } : null;
   }
 
   async function textForPeek(file) {
-    if (documentData && ((file.path && documentData.path === file.path) || (file.relative && documentData.webRelative === file.relative))) {
-      return documentData.text || '';
-    }
+    if (isOpenNote(file)) return documentData.text || '';
     if (file.handle) return (await libraryFileText(file)) || '';
     if (desktop && file.path) return invoke('read_note_prefix', { path: file.path });
     return '';
@@ -2037,17 +2105,10 @@
       await openPath(file.path, { adopt: false });
       return;
     }
+    const token = ++openToken;
     try {
-      const blob = await file.handle.getFile();
-      validateName(blob.name, blob.size);
-      showDocument({
-        name: blob.name,
-        path: null,
-        text: decodeBytes(await blob.arrayBuffer()).replace(/^\uFEFF/, ''),
-        webDir: file.parent,
-        webRoot,
-        webRelative: file.relative
-      });
+      const data = await readLibraryNote(file);
+      if (token === openToken) showDocument(data);
     } catch (error) {
       pendingHash = '';
       showToast(error.name === 'EncodingError' ? t('encoding') : localError(error));
@@ -2077,27 +2138,37 @@
       }
       const lower = name.toLowerCase();
       if (name.startsWith('.') || lower === 'node_modules' || lower === 'target' || lower === 'dist') continue;
-      if (handle.kind === 'file' && /\.(md|markdown)$/i.test(name)) {
+      if (handle.kind === 'file' && NoteModel.isImageFile(name)) {
+        if (!files.images.has(lower)) files.images.set(lower, handle);
+      } else if (handle.kind === 'file' && /\.(md|markdown)$/i.test(name)) {
         const meta = await noteMetaFromHandle(handle);
-        files.push({ name, relative: `${prefix}${name}`, handle, parent: dir, title: meta.title, tags: meta.tags, aliases: meta.aliases });
+        files.push({ name, relative: `${prefix}${name}`, handle, title: meta.title, tags: meta.tags, aliases: meta.aliases });
       } else if (handle.kind === 'directory') {
         await collectMarkdown(handle, `${prefix}${name}/`, depth + 1, files);
       }
     }
   }
 
-  async function openWebDirectory(rootHandle) {
+  async function listWebDirectory(rootHandle) {
     const files = [];
+    files.images = new Map();
     await collectMarkdown(rootHandle, '', 0, files);
     files.sort((left, right) => left.relative.localeCompare(right.relative, undefined, { sensitivity: 'base' }));
-    applyLibrary({
+    return {
       root: rootHandle.name,
       files,
+      images: files.images,
       truncated: Boolean(files.truncated),
       fileLimit: Boolean(files.fileLimit),
       depthLimit: Boolean(files.depthLimit),
       webRoot: rootHandle
-    });
+    };
+  }
+
+  async function openWebDirectory(rootHandle) {
+    const listing = await listWebDirectory(rootHandle);
+    const { files } = listing;
+    applyLibrary(listing);
     const preferred = files.find((file) => file.relative.toLowerCase() === 'readme.md')
       || files.find((file) => file.name.toLowerCase() === 'readme.md')
       || files[0];
@@ -2106,21 +2177,6 @@
       return;
     }
     await openLibraryFile(preferred);
-  }
-
-  function resolveRelative(fromFile, link) {
-    const stack = fromFile.split('/').slice(0, -1).filter(Boolean);
-    for (const part of link.split(/[\\/]/)) {
-      if (!part || part === '.') continue;
-      if (part === '..') {
-        if (!stack.length) return null;
-        stack.pop();
-        continue;
-      }
-      if (part.includes(':')) return null;
-      stack.push(part);
-    }
-    return stack.join('/');
   }
 
   async function resolveWebFile(root, relative) {
@@ -2137,19 +2193,39 @@
 
   async function openBrowserFile(file) {
     if (!file) return;
+    const token = ++openToken;
     try {
       validateName(file.name, file.size);
-      const text = decodeBytes(await file.arrayBuffer()).replace(/^\uFEFF/, '');
+      const text = decodeBytes(await file.arrayBuffer());
+      if (token !== openToken) return;
       clearLibrary();
-      showDocument({ name: file.name, path: null, text, webDir: null, webRoot: null, webRelative: null });
+      showDocument({ name: file.name, path: null, text, webRoot: null, webRelative: null });
     } catch (error) {
       showToast(error.name === 'EncodingError' ? t('encoding') : localError(error));
     }
   }
 
+  async function openDropped(transfer) {
+    // Both are read before the first await, because the browser clears the transfer.
+    const file = transfer?.files?.[0];
+    const pending = [...(transfer?.items || [])].find((item) => item.kind === 'file')?.getAsFileSystemHandle?.();
+    try {
+      const handle = await pending;
+      if (handle?.kind === 'directory') {
+        await openWebDirectory(handle);
+        return;
+      }
+    } catch (error) {
+      console.error('Could not read the dropped item:', error);
+    }
+    await openBrowserFile(file);
+  }
+
   async function openPath(path, options = {}) {
+    const token = ++openToken;
     try {
       const data = await invoke('read_document', { path });
+      if (token !== openToken) return;
       showDocument(data);
       if (options.adopt !== false) await adoptLibrary(data.path);
     } catch (error) {
@@ -2201,7 +2277,7 @@
   }
 
   function clearMarks() {
-    for (const mark of marks) {
+    for (const mark of marks.flat()) {
       if (!mark.isConnected) continue;
       const parent = mark.parentNode;
       mark.replaceWith(document.createTextNode(mark.textContent));
@@ -2213,19 +2289,28 @@
 
   function updateSearchCount() {
     const count = $('searchCount');
-    count.textContent = marks.length ? `${markIndex + 1}/${marks.length}` : ($('searchInput').value ? t('noMatches') : '');
+    count.textContent = marks.length ? `${markIndex + 1}/${marks.length}${marks.length >= MAX_MATCHES ? '+' : ''}` : ($('searchInput').value ? t('noMatches') : '');
+  }
+
+  function setCurrentMark(index) {
+    for (const mark of marks[markIndex] || []) mark.classList.remove('current');
+    markIndex = index;
+    for (const mark of marks[markIndex] || []) mark.classList.add('current');
+    updateSearchCount();
   }
 
   function jumpToMark(index) {
     if (!marks.length) return;
-    marks.forEach((mark) => mark.classList.remove('current'));
-    markIndex = (index + marks.length) % marks.length;
-    marks[markIndex].classList.add('current');
-    marks[markIndex].scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
-    updateSearchCount();
+    setCurrentMark((index + marks.length) % marks.length);
+    for (let fold = marks[markIndex][0].closest('details:not([open])'); fold; fold = fold.parentElement.closest('details:not([open])')) fold.open = true;
+    marks[markIndex][0].scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
   }
 
+  // Lowercased text, and where each of its characters starts in the original.
+  // The positions are the same unless a character changes length, which is rare.
   function fold(text) {
+    const simple = text.toLocaleLowerCase();
+    if (simple.length === text.length) return { lower: simple, starts: null };
     let lower = '';
     const starts = [];
     for (let index = 0; index < text.length;) {
@@ -2246,43 +2331,75 @@
     const root = mode === 'preview' ? $('preview') : $('sourceText');
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
-        return node.parentElement?.closest('script,style,mark,.code-bar,.alert-title,.katex,.math-pending')
+        return node.parentElement?.closest('script,style,mark,.code-bar,.alert-title[data-alert],.katex,.math-pending')
           ? NodeFilter.FILTER_REJECT
           : NodeFilter.FILTER_ACCEPT;
       }
     });
-    const nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
+    // Text is searched one block at a time, so a match may run through bold
+    // text, a link, or the colored parts of a code block.
+    const groups = [];
+    let block = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const owner = node.parentElement.closest(TEXT_BLOCKS) || root;
+      if (owner !== block) groups.push([]);
+      block = owner;
+      groups.at(-1).push(node);
+    }
     const needle = query.toLocaleLowerCase();
+    for (const nodes of groups) {
+      if (marks.length >= MAX_MATCHES) break;
+      const ranges = findRanges(nodes.map((node) => node.nodeValue).join(''), needle, MAX_MATCHES - marks.length);
+      if (ranges.length) marks.push(...markRanges(nodes, ranges));
+    }
+    if (!marks.length) updateSearchCount();
+    else if (keepSearchScroll) setCurrentMark(0);
+    else jumpToMark(0);
+  }
+
+  function findRanges(text, needle, limit) {
+    const { lower, starts } = fold(text);
+    const ranges = [];
+    let found = lower.indexOf(needle);
+    while (found !== -1 && ranges.length < limit) {
+      const end = found + needle.length;
+      ranges.push(starts ? [starts[found], starts[end]] : [found, end]);
+      found = lower.indexOf(needle, end);
+    }
+    return ranges;
+  }
+
+  // Wraps each range in one <mark> for every text node that it touches.
+  function markRanges(nodes, ranges) {
+    const hits = ranges.map(() => []);
+    let offset = 0;
+    let first = 0;
     for (const node of nodes) {
       const content = node.nodeValue;
-      const { lower, starts } = fold(content);
-      let found = lower.indexOf(needle);
-      if (found === -1) continue;
+      const end = offset + content.length;
+      while (first < ranges.length && ranges[first][1] <= offset) first += 1;
       const fragment = document.createDocumentFragment();
       let consumed = 0;
-      while (found !== -1) {
-        const from = starts[found];
-        const to = starts[found + needle.length];
-        fragment.append(document.createTextNode(content.slice(consumed, from)));
+      for (let index = first; index < ranges.length && ranges[index][0] < end; index += 1) {
+        const from = Math.max(ranges[index][0] - offset, 0);
+        const to = Math.min(ranges[index][1] - offset, content.length);
+        if (to <= from) continue;
+        if (from > consumed) fragment.append(content.slice(consumed, from));
         const mark = document.createElement('mark');
         mark.className = 'search-hit';
         mark.textContent = content.slice(from, to);
         fragment.append(mark);
-        marks.push(mark);
+        hits[index].push(mark);
         consumed = to;
-        found = lower.indexOf(needle, found + Math.max(needle.length, 1));
       }
-      fragment.append(document.createTextNode(content.slice(consumed)));
-      node.replaceWith(fragment);
+      if (consumed) {
+        if (consumed < content.length) fragment.append(content.slice(consumed));
+        node.replaceWith(fragment);
+      }
+      offset = end;
     }
-    if (marks.length && !keepSearchScroll) jumpToMark(0);
-    else if (marks.length) {
-      marks.forEach((mark) => mark.classList.remove('current'));
-      markIndex = 0;
-      marks[0].classList.add('current');
-      updateSearchCount();
-    } else updateSearchCount();
+    return hits.filter((hit) => hit.length);
   }
 
   function scheduleSearch() {
@@ -2331,9 +2448,11 @@
       const hashAt = local.indexOf('#');
       const pathPart = (hashAt === -1 ? local : local.slice(0, hashAt)).split('?')[0];
       const fragment = hashAt === -1 ? '' : local.slice(hashAt + 1);
-      let target = pathPart;
-      try { target = decodeURIComponent(pathPart); } catch { /* Keep the raw path. */ }
-      if (!target || !/\.(md|markdown)$/i.test(target)) return;
+      const target = safeDecode(pathPart);
+      if (!/\.(md|markdown)$/i.test(target)) {
+        showToast(t('unsupportedLink'));
+        return;
+      }
       pendingHash = fragment;
       try {
         await openLinked(target);
@@ -2350,7 +2469,8 @@
       requestAnimationFrame(() => scrollToHash(fragment));
       return;
     }
-    if (href && /^https?:\/\//i.test(href)) {
+    if (href && /^(?:https?:\/\/|mailto:|tel:)/i.test(href)) {
+      if (!desktop && !/^http/i.test(href)) return;
       event.preventDefault();
       if (desktop) {
         try { await window.__TAURI__.opener.openUrl(href); }
@@ -2366,22 +2486,16 @@
       return;
     }
     scheduleWatch();
+    void refreshLibrary();
   });
+  window.addEventListener('focus', () => { void refreshLibrary(); });
   $('homeButton').addEventListener('click', () => {
     if (historyIndex >= 0 && !$('reader').hidden) history[historyIndex].scroll = currentScroll();
     showWelcome();
   });
   $('returnButton').addEventListener('click', () => {
     if (historyIndex < 0) return;
-    const entry = history[historyIndex];
-    renderDocument(entry.data);
-    requestAnimationFrame(() => {
-      $('documentScroller').scrollTop = entry.scroll || 0;
-      suspendScrollSave = false;
-      updateScrollSpy();
-    });
-    updateHistoryButtons();
-    markCurrentFile();
+    showHistoryEntry();
   });
   $('openButton').addEventListener('click', chooseFile);
   $('folderButton').addEventListener('click', chooseFolder);
@@ -2745,7 +2859,7 @@
     document.addEventListener('dragenter', (event) => { if (event.dataTransfer?.types.includes('Files')) { event.preventDefault(); dragDepth++; $('dropOverlay').hidden = false; } });
     document.addEventListener('dragover', (event) => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault(); });
     document.addEventListener('dragleave', (event) => { event.preventDefault(); dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('dropOverlay').hidden = true; });
-    document.addEventListener('drop', (event) => { event.preventDefault(); dragDepth = 0; $('dropOverlay').hidden = true; openBrowserFile(event.dataTransfer?.files?.[0]); });
+    document.addEventListener('drop', (event) => { event.preventDefault(); dragDepth = 0; $('dropOverlay').hidden = true; void openDropped(event.dataTransfer); });
   }
 
   applyTheme();
@@ -2763,5 +2877,13 @@
       .then((opened) => (opened ? applyOpened(opened) : restoreFolder()))
       .catch((error) => showToast(localError(error)));
     prepareUpdate();
+  } else {
+    // The installed web app opens .md files from the file manager.
+    window.launchQueue?.setConsumer(async ({ files }) => {
+      if (files?.[0]) await openBrowserFile(await files[0].getFile());
+    });
+    if (window.isSecureContext && /^http/.test(location.protocol)) {
+      navigator.serviceWorker?.register('./sw.js').catch((error) => console.error('Offline use is unavailable:', error));
+    }
   }
 })();

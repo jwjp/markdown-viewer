@@ -3,11 +3,28 @@
   'use strict';
 
   const ALERTS = {
-    NOTE: 'note', TIP: 'tip', IMPORTANT: 'important', WARNING: 'warning', CAUTION: 'caution'
+    note: 'note', info: 'note', abstract: 'note', summary: 'note', tldr: 'note', todo: 'note',
+    question: 'note', help: 'note', faq: 'note', example: 'note', quote: 'note', cite: 'note',
+    tip: 'tip', hint: 'tip', success: 'tip', check: 'tip', done: 'tip',
+    important: 'important',
+    warning: 'warning', attention: 'warning',
+    caution: 'caution', danger: 'caution', error: 'caution', bug: 'caution', failure: 'caution', fail: 'caution', missing: 'caution'
   };
 
+  // HTML that a README commonly uses. Any other tag is shown as text, and only
+  // the attributes read in htmlAttributes() survive. DOMPurify runs afterwards.
+  const HTML_TAGS = new Set(['a', 'abbr', 'b', 'blockquote', 'br', 'caption', 'center', 'cite', 'code', 'dd', 'del',
+    'details', 'dfn', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i',
+    'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span',
+    'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'u', 'ul', 'var', 'wbr']);
+  // These only pick between remote files, so the <img> inside is enough.
+  const HTML_SKIPPED = new Set(['picture', 'source']);
+  const HTML_PART = /<!--[\s\S]*?-->|<(\/?)([a-z][a-z0-9-]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/gi;
+  const HTML_ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  const DIRECT_LINK = /^(?:https?:|mailto:|tel:|#)/i;
+
   function createMarkdownEngine(translate, options) {
-    const markdown = root.markdownit({ html: false, linkify: true, typographer: false });
+    const markdown = root.markdownit({ html: true, linkify: true, typographer: false });
     // markdown-it 15 turned off bare-domain links (www.example.com); keep them on.
     markdown.linkify.set({ fuzzyLink: true });
     markdown.core.ruler.after('inline', 'task-list', (state) => {
@@ -20,7 +37,7 @@
         if (!match) continue;
         current.attrJoin('class', 'task-list-item');
         first.content = first.content.slice(match[0].length);
-        const checkbox = new state.Token('html_inline', '', 0);
+        const checkbox = new state.Token('viewer_html', '', 0);
         checkbox.content = `<input type="checkbox" disabled${match[1].toLowerCase() === 'x' ? ' checked' : ''} aria-label="Task"> `;
         inline.children.unshift(checkbox);
       }
@@ -30,16 +47,95 @@
         if (state.tokens[index].type !== 'blockquote_open') continue;
         const inline = state.tokens[index + 2];
         const first = inline?.type === 'inline' ? inline.children?.[0] : null;
-        const match = first?.type === 'text' && /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/.exec(first.content);
-        if (!match) continue;
-        const kind = ALERTS[match[1]];
+        // GitHub alerts, and Obsidian callouts such as `> [!info]- A title`.
+        const match = first?.type === 'text' && /^\s*\[!([A-Za-z]+)\][+-]?\s*/.exec(first.content);
+        const kind = match && Object.hasOwn(ALERTS, match[1].toLowerCase()) ? ALERTS[match[1].toLowerCase()] : '';
+        if (!kind) continue;
         state.tokens[index].attrJoin('class', `alert alert-${kind}`);
         first.content = first.content.slice(match[0].length);
-        const title = new state.Token('html_inline', '', 0);
-        title.content = `<span class="alert-title" data-alert="${kind}"></span>`;
-        inline.children.unshift(title);
+        const lineEnd = inline.children.findIndex((child) => child.type === 'softbreak' || child.type === 'hardbreak');
+        const line = lineEnd === -1 ? inline.children.slice() : inline.children.slice(0, lineEnd);
+        const titled = line.some((child) => child !== first || child.content.trim());
+        const open = new state.Token('viewer_html', '', 0);
+        const close = new state.Token('viewer_html', '', 0);
+        close.content = '</span>';
+        // A title from the note stays as written. The others follow the interface language.
+        open.content = titled ? '<span class="alert-title">' : `<span class="alert-title" data-alert="${kind}">`;
+        const rest = inline.children.slice(line.length + (lineEnd === -1 ? 0 : 1));
+        inline.children = titled ? [open, ...line, close, ...rest] : [open, close, ...rest];
       }
     });
+    markdown.renderer.rules.viewer_html = (tokens, index) => tokens[index].content;
+
+    function imageHtml(source, alt, title, size) {
+      const escape = markdown.utils.escapeHtml;
+      // Images are loaded only from the opened folder.
+      if (/^(?:[a-z][a-z\d+.-]*:|\/|\\|#)/i.test(source)) return `<span class="image-alt">${escape(alt)}</span>`;
+      return `<img data-local-src="${escape(source)}" alt="${escape(alt)}"${title ? ` title="${escape(title)}"` : ''}${size || ''} loading="lazy">`;
+    }
+
+    // Values keep their entities, so they are not escaped again. A value that
+    // hides a scheme behind an entity only becomes a local path that is not found.
+    function htmlAttributes(tag, source) {
+      const values = {};
+      for (const match of source.matchAll(HTML_ATTRIBUTE)) {
+        const name = match[1].toLowerCase();
+        if (!Object.hasOwn(values, name)) values[name] = (match[2] ?? match[3] ?? match[4] ?? '').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      }
+      const kept = [];
+      const keep = (name, pattern) => {
+        if (Object.hasOwn(values, name) && pattern.test(values[name])) kept.push(` ${name}="${values[name]}"`);
+      };
+      keep('title', /./);
+      keep('align', /^(?:left|center|right|justify)$/i);
+      if (tag === 'img') {
+        keep('width', /^\d{1,4}(?:%|px)?$/);
+        keep('height', /^\d{1,4}(?:%|px)?$/);
+      }
+      if (tag === 'td' || tag === 'th') {
+        keep('colspan', /^\d{1,3}$/);
+        keep('rowspan', /^\d{1,3}$/);
+      }
+      if (tag === 'ol') keep('start', /^\d{1,9}$/);
+      if (tag === 'details' && Object.hasOwn(values, 'open')) kept.push(' open');
+      // A real id could collide with the page. scrollToHash() looks for this instead.
+      const anchor = values.id || (tag === 'a' && values.name);
+      if (anchor) kept.push(` data-anchor="${anchor}"`);
+      if (tag === 'a' && values.href) kept.push(DIRECT_LINK.test(values.href) ? ` href="${values.href}"` : ` data-local-href="${values.href}" href="#"`);
+      return { values, text: kept.join('') };
+    }
+
+    function safeHtml(source) {
+      const text = (value) => value.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      let out = '';
+      let last = 0;
+      for (const match of source.matchAll(HTML_PART)) {
+        out += text(source.slice(last, match.index));
+        last = match.index + match[0].length;
+        if (match[0].startsWith('<!--')) continue;
+        const tag = match[2].toLowerCase();
+        if (HTML_SKIPPED.has(tag)) continue;
+        if (!HTML_TAGS.has(tag)) {
+          out += text(match[0]);
+          continue;
+        }
+        const name = tag === 'mark' ? 'span' : tag;
+        if (match[1]) {
+          out += `</${name}>`;
+          continue;
+        }
+        const { values, text: attributes } = htmlAttributes(tag, match[3]);
+        if (tag === 'img') {
+          const plain = (value) => markdown.utils.unescapeAll((value || '').replace(/\\/g, '/'));
+          out += imageHtml(plain(values.src), plain(values.alt), '', attributes);
+        } else if (tag === 'mark') out += '<span class="note-highlight">';
+        else out += `<${name}${attributes}>`;
+      }
+      return out + text(source.slice(last));
+    }
+    markdown.renderer.rules.html_block = (tokens, index) => safeHtml(tokens[index].content);
+    markdown.renderer.rules.html_inline = (tokens, index) => safeHtml(tokens[index].content);
+
     markdown.renderer.rules.fence = (tokens, index) => {
       const token = tokens[index];
       const info = (token.info || '').trim().split(/\s+/)[0] || '';
@@ -62,19 +158,14 @@
       const token = tokens[index];
       const source = token.attrGet('src') || '';
       const alt = self.renderInlineAsText(token.children || [], _options, env);
-      const title = token.attrGet('title') || '';
-      // Images are loaded only from the opened document's folder.
-      if (/^(?:[a-z][a-z\d+.-]*:|\/|\\|#)/i.test(source)) {
-        return `<span class="image-alt">${markdown.utils.escapeHtml(alt)}</span>`;
-      }
-      return `<img data-local-src="${markdown.utils.escapeHtml(source)}" alt="${markdown.utils.escapeHtml(alt)}" title="${markdown.utils.escapeHtml(title)}" loading="lazy">`;
+      return imageHtml(source, alt, token.attrGet('title') || '');
     };
 
     const linkDefault = markdown.renderer.rules.link_open || ((tokens, index, opts, env, self) => self.renderToken(tokens, index, opts));
     markdown.renderer.rules.link_open = (tokens, index, opts, env, self) => {
       const token = tokens[index];
       const href = token.attrGet('href') || '';
-      if (href && !/^(?:https?:|mailto:|#)/i.test(href)) {
+      if (href && !DIRECT_LINK.test(href)) {
         token.attrSet('data-local-href', href);
         token.attrSet('href', '#');
       }
@@ -165,13 +256,17 @@
       const content = state.src.slice(state.pos + 2, end);
       if (!content.trim()) return false;
       if (!silent) {
-        const token = state.push('note_highlight', '', 0);
-        token.content = content;
+        const max = state.posMax;
+        state.push('viewer_html', '', 0).content = '<span class="note-highlight">';
+        state.pos += 2;
+        state.posMax = end;
+        state.md.inline.tokenize(state);
+        state.posMax = max;
+        state.push('viewer_html', '', 0).content = '</span>';
       }
       state.pos = end + 2;
       return true;
     });
-    markdown.renderer.rules.note_highlight = (tokens, index) => `<span class="note-highlight">${markdown.utils.escapeHtml(tokens[index].content)}</span>`;
     markdown.inline.ruler.after('emphasis', 'footnote_ref', (state, silent) => {
       if (!state.env?.footnotes || state.src.charCodeAt(state.pos) !== 0x5B) return false;
       const match = /^\[\^([\p{L}\p{N}_.-]+)\]/u.exec(state.src.slice(state.pos, Math.min(state.posMax, state.pos + 80)));
@@ -235,15 +330,16 @@
       const label = (pipe === -1 ? '' : raw.slice(pipe + 1)).trim() || target.split('/').pop();
       if (!silent) {
         const token = state.push('wiki_image', '', 0);
-        token.meta = { source: target, alt: label };
+        // `![[photo.png|300]]` gives a width instead of a name.
+        const size = /^(\d{1,4})(?:x\d{1,4})?$/.exec(label);
+        token.meta = { source: target, alt: size ? target.split('/').pop() : label, width: size?.[1] };
       }
       state.pos = end + 2;
       return true;
     });
     markdown.renderer.rules.wiki_image = (tokens, index) => {
-      const { source, alt } = tokens[index].meta;
-      const escape = markdown.utils.escapeHtml;
-      return `<img data-local-src="${escape(source)}" alt="${escape(alt)}" loading="lazy">`;
+      const { source, alt, width } = tokens[index].meta;
+      return imageHtml(source, alt, '', ` data-by-name="true"${width ? ` width="${width}"` : ''}`);
     };
     // A non-image ![[note]] or ![[note#heading]] is an embed. Images stay with wiki_image.
     // Nested embeds stay wiki links so a note cannot pull another note in again.

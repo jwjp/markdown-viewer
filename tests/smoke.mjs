@@ -1,9 +1,9 @@
 import { strict as assert } from 'node:assert';
-import { createServer } from 'node:http';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
+import { serveDocs } from './server.mjs';
 
 const sample = `# Hello world
 
@@ -628,37 +628,14 @@ Body text.
   assert.deepEqual(linkErrors, []);
   await linkPage.close();
 
-  const server = createServer((request, response) => {
-    const url = new URL(request.url || '/', 'http://127.0.0.1');
-    const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
-    const filePath = resolve('docs', relative);
-    if (!filePath.startsWith(resolve('docs'))) {
-      response.writeHead(403);
-      response.end();
-      return;
-    }
-    try {
-      const body = readFileSync(filePath);
-      const type = filePath.endsWith('.js') ? 'text/javascript'
-        : filePath.endsWith('.css') ? 'text/css'
-        : filePath.endsWith('.html') ? 'text/html'
-        : 'application/octet-stream';
-      response.writeHead(200, { 'content-type': `${type}; charset=utf-8` });
-      response.end(body);
-    } catch {
-      response.writeHead(404);
-      response.end();
-    }
-  });
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const { port } = server.address();
+  const server = await serveDocs();
   const diagramPage = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   await diagramPage.addInitScript(() => {
     try { localStorage.setItem('markdown-viewer-mermaid', 'on'); } catch { /* Sandboxed diagram frames cannot use storage. */ }
   });
   const diagramErrors = [];
   diagramPage.on('pageerror', (error) => diagramErrors.push(error.message));
-  await diagramPage.goto(`http://127.0.0.1:${port}/index.html`);
+  await diagramPage.goto(server.url);
   await diagramPage.locator('#fileInput').setInputFiles({
     name: 'diagram.md',
     mimeType: 'text/markdown',
@@ -681,9 +658,13 @@ Body text.
   });
   await frame.contentFrame().locator('svg').waitFor({ timeout: 20000 });
   assert.equal(await frame.contentFrame().locator('html').evaluate((html) => getComputedStyle(html).colorScheme), 'dark');
+  // Switching the theme redraws the diagram, so it keeps matching the page.
+  await diagramPage.evaluate(() => { document.querySelector('#themeButton').click(); document.querySelector('#themeButton').click(); });
+  await diagramPage.locator('html[data-theme="light"]').waitFor();
+  await frame.contentFrame().locator('html[style*="light"]').waitFor();
   assert.deepEqual(diagramErrors, []);
   await diagramPage.close();
-  await new Promise((done) => server.close(done));
+  await server.close();
   console.log('Browser smoke test passed.');
 } finally {
   await browser.close();
