@@ -1,0 +1,6 @@
+{
+  "identifier": "io.github.jwjp.markdownviewer.test",
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}
