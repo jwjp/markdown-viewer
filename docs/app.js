@@ -2512,7 +2512,10 @@
   $('languageSelect').addEventListener('change', (event) => {
     setLanguage(event.target.value);
     localStorage.setItem('markdown-viewer-language', language);
-    if (!desktop && /^http/.test(location.protocol)) window.history.replaceState(null, '', new URL(language === 'ko' ? 'ko/' : './', site));
+    if (desktop || !/^http/.test(location.protocol)) return;
+    // The two addresses are a folder apart, so relative links are fixed in place first.
+    for (const link of document.querySelectorAll('#guide a[hreflang], link:not([rel="stylesheet"])')) link.href = link.href;
+    window.history.replaceState(null, '', new URL(language === 'ko' ? 'ko/' : './', site));
   });
   // Going to the other page by its link is a choice of language too.
   $('guide').addEventListener('click', (event) => {
