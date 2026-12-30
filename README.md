@@ -70,7 +70,7 @@ A single file opened in the browser cannot reach its neighbors, so its images ap
 
 ## App updates
 
-The installed Windows app checks GitHub Releases when it starts. **Check for updates** runs another check. When a newer version is available, the app downloads it, verifies its update signature, and offers **Install update**. The Windows installer completes the update and restarts the app. Markdown files remain on your device; the update check contacts GitHub but does not upload documents.
+The installed Windows app checks GitHub Releases when it starts. **Check for updates** runs another check. When a newer version is available, the app downloads it, verifies its update signature, and offers **Install update**. The Windows installer completes the update, restarts the app, and the notes and folders of every window are opened again. Markdown files remain on your device; the update check contacts GitHub but does not upload documents.
 
 Version 0.1.0 did not include the updater. Install version 0.1.1 or later once from GitHub Releases to enable in-app updates for subsequent releases. Update signatures are separate from Windows code signing; SmartScreen may still warn about the unsigned installer.
 

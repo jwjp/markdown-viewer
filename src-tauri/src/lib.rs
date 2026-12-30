@@ -1,3 +1,5 @@
+mod reopen;
+
 use std::{
     collections::{hash_map::DefaultHasher, HashSet},
     fs,
@@ -12,6 +14,7 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use encoding_rs::{Encoding, EUC_KR, UTF_16BE, UTF_16LE};
+use reopen::{OpenDocuments, REOPEN};
 use tauri::{Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -35,7 +38,14 @@ const MAX_PEEK_BYTES: u64 = 48 * 1024;
 const MAX_NOTE_TAGS: usize = 24;
 const MAX_TAG_CHARS: usize = 48;
 
-struct StartupFile(Option<PathBuf>);
+/// What a window shows: a note, and the folder in the sidebar.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Shown {
+    document: Option<PathBuf>,
+    folder: Option<PathBuf>,
+}
+
+struct Startup(Mutex<Shown>);
 struct ReadyUpdate(std::sync::Mutex<Option<(Update, Vec<u8>)>>);
 
 fn encoding_error() -> String {
@@ -1523,11 +1533,37 @@ enum Opened {
 // `async` commands run off the main thread, so a slow disk or a large folder
 // does not freeze the window.
 #[tauri::command(async)]
-fn startup_open(state: State<'_, StartupFile>) -> Result<Option<Opened>, String> {
-    let Some(path) = state.0.as_ref().filter(|path| path.exists()) else {
-        return Ok(None);
-    };
-    open_any(path.to_string_lossy().into_owned()).map(Some)
+fn startup_open(state: State<'_, Startup>) -> Result<Option<Opened>, String> {
+    let shown = state
+        .0
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    open_shown(&shown)
+}
+
+fn open_shown(shown: &Shown) -> Result<Option<Opened>, String> {
+    let document = shown.document.as_ref().filter(|path| path.is_file());
+    if let Some(folder) = shown.folder.as_ref().filter(|path| path.is_dir()) {
+        let library = list_library(folder)?;
+        let document = document
+            .and_then(|path| read_document_path(path).ok())
+            .or_else(|| preferred_document(&library));
+        return Ok(Some(Opened::Directory { library, document }));
+    }
+    let document = document.map(|path| read_document_path(path)).transpose()?;
+    Ok(document.map(|document| Opened::File { document }))
+}
+
+/// The page tells what it shows, so that it can be opened again after an update.
+#[tauri::command]
+fn keep_open(
+    document: Option<PathBuf>,
+    folder: Option<PathBuf>,
+    open: State<'_, OpenDocuments<Shown>>,
+) -> Result<(), String> {
+    open.set(&Shown { document, folder })
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -1665,7 +1701,11 @@ fn read_relative_image(
 
 #[tauri::command]
 async fn prepare_update(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let updater = app.updater().map_err(|error| error.to_string())?;
+    let updater = app
+        .updater_builder()
+        .installer_arg(REOPEN)
+        .build()
+        .map_err(|error| error.to_string())?;
     let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
         return Ok(None);
     };
@@ -1681,29 +1721,57 @@ async fn prepare_update(app: tauri::AppHandle) -> Result<Option<String>, String>
 }
 
 #[tauri::command(async)]
-fn install_update(state: State<'_, ReadyUpdate>) -> Result<(), String> {
+fn install_update(
+    state: State<'_, ReadyUpdate>,
+    open: State<'_, OpenDocuments<Shown>>,
+) -> Result<(), String> {
     let mut ready = state.0.lock().map_err(|error| error.to_string())?;
     let (update, bytes) = ready.as_ref().ok_or("No update has been downloaded")?;
-    update.install(bytes).map_err(|error| error.to_string())?;
+    // Not being able to open the documents again is no reason to refuse the update.
+    let _ = open.keep_for_update();
+    // This only returns when the installer could not be started.
+    update.install(bytes).map_err(|error| {
+        open.forget_update();
+        error.to_string()
+    })?;
     *ready = None;
     Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let startup_file = std::env::args_os()
+    let mut startup = Shown::default();
+    let path = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .find(|path| path.is_dir() || is_markdown(path));
+    if path.as_ref().is_some_and(|path| path.is_dir()) {
+        startup.folder = path;
+    } else {
+        startup.document = path;
+    }
     tauri::Builder::default()
-        .manage(StartupFile(startup_file))
+        .manage(Startup(Mutex::new(startup)))
         .manage(TextCache::default())
         .manage(ReadyUpdate(std::sync::Mutex::new(None)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            let open = OpenDocuments::<Shown>::new(app.path().app_config_dir().ok());
+            let exists = |path: &Option<PathBuf>| path.as_ref().is_some_and(|path| path.exists());
+            if let Some(shown) =
+                open.after_update(|shown| exists(&shown.document) || exists(&shown.folder))
+            {
+                let startup = app.state::<Startup>();
+                *startup.0.lock().unwrap_or_else(|error| error.into_inner()) = shown;
+            }
+            app.manage(open);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             startup_open,
+            keep_open,
             read_document,
             read_note_prefix,
             note_stamp,
