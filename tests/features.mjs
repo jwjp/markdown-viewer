@@ -46,6 +46,15 @@ async function reading() {
   await openText(page, 'x[==[==a==');
   assert.equal(await page.locator('#preview .note-highlight').textContent(), '[');
 
+  // A dollar sign in text, code, or a name is not a formula. A Korean ending after one is fine.
+  await openText(page, [
+    '$2b$10$nOUIs5kJ7naT', 'See [$http service](https://example.com/$http) here.', 'The $data option, or `$data` here.',
+    'US$5 and CA$6, $5-$10, 5$ or 6$', '$x_1$는 $y$, $z$-axis and ($w$).', 'Quoted $`a_1 + b_1`$ here.'
+  ].join('\n\n'));
+  await page.waitForFunction(() => document.querySelectorAll('#preview .katex').length === 5);
+  assert.deepEqual(await page.locator('#preview p').evaluateAll((items) => items.map((item) => item.querySelectorAll('.katex').length)), [0, 0, 0, 0, 4, 1]);
+  assert.equal(await page.locator('#preview a').first().getAttribute('href'), 'https://example.com/$http');
+
   // GitHub heading links, HTML anchors, and formulas in headings.
   const filler = 'line\n\n'.repeat(60);
   await openText(page, `# Links\n\n[amp](#a--b) [name](#custom)\n\n${filler}## A & B\n\n${filler}<a name="custom"></a>\n\n## Energy $E=mc^2$\n\n${filler}`);

@@ -16,7 +16,7 @@ The installer is currently unsigned, so Windows SmartScreen may display a warnin
 
 - CommonMark with tables, task lists, strikethrough, highlighted code with a copy button, `==highlighted==` words, and footnotes that open beside their number
 - GitHub alerts, and Obsidian callouts such as `> [!info] A title`
-- TeX math written as `$...$`, `$$...$$`, `\(...\)`, or `\[...\]`
+- TeX math written as `$...$`, ``$`...`$``, `$$...$$`, `\(...\)`, or `\[...\]`
 - Common HTML such as `<details>`, `<kbd>`, `<br>`, `<sub>`, and centered paragraphs. Other tags, including scripts and frames, are shown as text
 - Mermaid diagrams, once **Diagrams** is turned on. Each one is drawn in a sandboxed frame that cannot read the page
 - An outline that follows the section in view, links to headings in the form GitHub uses, and back and forward between notes
