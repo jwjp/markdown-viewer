@@ -15,7 +15,7 @@
   // the attributes read in htmlAttributes() survive. DOMPurify runs afterwards.
   const HTML_TAGS = new Set(['a', 'abbr', 'b', 'blockquote', 'br', 'caption', 'center', 'cite', 'code', 'dd', 'del',
     'details', 'dfn', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i',
-    'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span',
+    'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'small', 'span', 'strike',
     'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'u', 'ul', 'var', 'wbr']);
   // These only pick between remote files, so the <img> inside is enough.
   const HTML_SKIPPED = new Set(['picture', 'source']);
@@ -228,7 +228,15 @@
         return true;
       }
       if (state.src.charCodeAt(state.pos) !== 0x24 || state.src.charCodeAt(state.pos + 1) === 0x24) return false;
-      if (state.pos > 0 && state.src.charCodeAt(state.pos - 1) === 0x5C) return false;
+      // As on GitHub, a "$" touching a letter or a digit on its outer side is text: US$5, $2b$10, $http.
+      if (state.pos > 0 && /[\\\w]/.test(state.src[state.pos - 1])) return false;
+      // GitHub also has $`...`$, for formulas that Markdown would change.
+      const quoted = /^\$`([^`\n]+)`\$(?!\w)/.exec(state.src.slice(state.pos, Math.min(state.posMax, state.pos + 2000)));
+      if (quoted) {
+        if (!silent) pushMath(state, quoted[1], false);
+        state.pos += quoted[0].length;
+        return true;
+      }
       const opening = state.src.charCodeAt(state.pos + 1);
       if (opening === 0x20 || opening === 0x09 || opening === 0x0A || Number.isNaN(opening)) return false;
       // Nothing between these two points can close a formula, so a line of prices is read once.
@@ -236,17 +244,18 @@
       let end = state.pos + 1;
       for (; end < state.posMax; end += 1) {
         const code = state.src.charCodeAt(end);
-        if (code === 0x0A) break;
+        // Code comes before formulas, so a formula never reaches into it.
+        if (code === 0x0A || code === 0x60) break;
         if (code !== 0x24) continue;
         const before = state.src.charCodeAt(end - 1);
-        if (before === 0x5C || before === 0x20 || before === 0x09 || state.src.charCodeAt(end + 1) === 0x24) continue;
+        if (before === 0x5C || before === 0x20 || before === 0x09 || /[$\w]/.test(state.src[end + 1] || '')) continue;
         const content = state.src.slice(state.pos + 1, end);
         if (!content.trim()) return false;
         if (!silent) pushMath(state, content, false);
         state.pos = end + 1;
         return true;
       }
-      state.mathOpen = { max: state.posMax, from: state.pos, until: end };
+      state.mathOpen = { max: state.posMax, from: state.pos, until: state.src.charCodeAt(end) === 0x60 ? end - 1 : end };
       return false;
     });
     markdown.inline.ruler.after('backticks', 'note_highlight', (state, silent) => {

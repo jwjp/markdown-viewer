@@ -465,6 +465,7 @@
     $('outlinePanel').scrollTop = 0;
     const headings = outlineHeadings();
     const seen = new Set();
+    const repeats = new Map();
     if (!headings.length) {
       const empty = document.createElement('span');
       empty.className = 'outline-empty';
@@ -476,7 +477,10 @@
       const text = headingText(heading);
       const base = slugify(text);
       let id = base;
-      for (let count = 1; seen.has(id); count += 1) id = `${base}-${count}`;
+      // A changelog repeats a heading hundreds of times, so counting goes on from the last one.
+      let count = repeats.get(base) || 0;
+      while (seen.has(id)) id = `${base}-${count += 1}`;
+      repeats.set(base, count);
       seen.add(id);
       heading.id = id;
       const link = document.createElement('a');
