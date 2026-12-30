@@ -30,10 +30,18 @@ await new Promise((done, fail) => {
   const server = createServer().once('error', () => fail(new Error(`Port ${port} is in use. Is the test app still open?`)));
   server.listen(port, '127.0.0.1', () => server.close(done));
 });
-const child = spawn(app, [vault], { stdio: ['ignore', 'ignore', 'pipe'] });
+let child;
 let stderr = '';
-child.stderr.on('data', (data) => { stderr += data; });
-const exited = new Promise((done) => child.once('exit', done));
+let exited;
+function start(argument) {
+  child = spawn(app, [argument], { stdio: ['ignore', 'ignore', 'pipe'] });
+  child.stderr.on('data', (data) => { stderr += data; });
+  exited = new Promise((done) => child.once('exit', done));
+}
+start(vault);
+// Where the app notes what is open.
+const { identifier } = JSON.parse(readFileSync('tests/desktop.conf.json', 'utf8'));
+const config = join(process.env.APPDATA, identifier);
 
 async function connect() {
   const started = Date.now();
@@ -109,6 +117,24 @@ try {
   assert.equal(await heading.textContent(), 'Guide');
   assert.deepEqual(errors, []);
   assert.equal(child.exitCode, null, `The app closed during the test.\n${stderr}`);
+
+  // After an update, the new version shows the same note and folder. The app was started with only the folder.
+  const note = join(config, 'open', `${child.pid}.json`);
+  const guide = () => { try { return JSON.parse(readFileSync(note, 'utf8')); } catch { return {}; } };
+  for (let tries = 0; tries < 50 && !guide().document?.endsWith('guide.md'); tries++) await new Promise((done) => setTimeout(done, 100));
+  const shown = guide();
+  assert(shown.document?.endsWith('guide.md') && shown.folder?.endsWith('vault'), JSON.stringify(shown));
+  await browser.close();
+  child.kill();
+  await exited;
+  assert(!existsSync(note), 'The note of a closed window stayed.');
+  writeFileSync(join(config, 'reopen.json'), JSON.stringify([shown]));
+  start('--reopen');
+  browser = await connect();
+  const again = browser.contexts()[0].pages()[0] || await browser.contexts()[0].waitForEvent('page');
+  await again.waitForFunction(() => document.querySelector('#preview h1')?.textContent.trim() === 'Guide');
+  await again.waitForFunction(() => document.body.innerText.includes('회의록 2026.md'));
+  assert(!existsSync(join(config, 'reopen.json')), 'The list would be opened again.');
   console.log('Desktop app test passed.');
 } finally {
   await browser?.close().catch(() => {});

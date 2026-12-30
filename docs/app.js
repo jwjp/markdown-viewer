@@ -818,6 +818,7 @@
     const keptSearch = options.preserveSearch ? $('searchInput').value : '';
     suspendScrollSave = true;
     documentData = data;
+    keepOpen();
     const version = ++renderVersion;
     const prepared = prepareMarkdown(data.text);
     $('fileName').textContent = data.name;
@@ -1366,9 +1367,21 @@
     libraryImages = listing?.images || new Map();
     libraryRefreshed = Date.now();
     if (desktop && libraryRoot && !listing?.webRoot) localStorage.setItem('markdown-viewer-folder', libraryRoot);
+    keepOpen();
     renderLibrary();
     refreshBacklinks();
     renderOutgoing();
+  }
+
+  // An update closes every window. The new version opens the same note and folder again.
+  let keepOpenTimer = 0;
+  function keepOpen() {
+    if (!desktop) return;
+    clearTimeout(keepOpenTimer);
+    keepOpenTimer = setTimeout(() => {
+      invoke('keep_open', { document: documentData?.path || null, folder: libraryRoot })
+        .catch((error) => console.error('Could not note what is open:', error));
+    }, 50);
   }
 
   function libraryKey(files) {
